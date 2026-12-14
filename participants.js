@@ -1,0 +1,161 @@
+// IDs arrive as 64-bit decimal strings. Keep them out of JS number arithmetic.
+function identifier(...values) {
+  const value = values.find((v) => v != null && v !== "" && String(v) !== "0");
+  return value == null ? undefined : String(value);
+}
+function timestamp(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return;
+  const d = new Date(n < 1e11 ? n * 1000 : n);
+  if (Number.isFinite(d.getTime())) return d.toISOString();
+}
+function avatarUrl(user) {
+  for (const image of [user.avatarThumb, user.avatarMedium, user.avatarLarger, user.profilePictureUrl]) {
+    const urls = typeof image === "string" ? [image] : image?.urlList;
+    if (!Array.isArray(urls)) continue;
+    const url = urls.find((v) => typeof v === "string" && /^https:\/\//i.test(v) && URL.canParse(v));
+    if (url) return url;
+  }
+}
+
+export function interaction(type, data) {
+  const question =
+    type === "questionNew"
+      ? (data.data ?? data.details ?? data.questionDetails)
+      : undefined;
+  const u =
+    (type === "roomPin" ? data.operator : undefined) ??
+    data.user ??
+    question?.user ??
+    {};
+  const gift = data.gift ?? data.giftDetails;
+  const common = data.common ?? data.event;
+  const identity = data.userIdentity ?? {};
+  const userId = identifier(
+    u.id,
+    u.idStr,
+    u.userId,
+    data.userId,
+    data.operatorUserId,
+  );
+  const username = u.uniqueId || u.displayId || undefined;
+  const profile = {
+    avatarUrl: avatarUrl(u),
+    secUid: u.secUid || undefined,
+    bio: u.bioDescription || undefined,
+    verified: u.verified || undefined,
+    followers: u.followInfo?.followerCount,
+    following: u.followInfo?.followingCount,
+    followStatus: u.followInfo?.followStatus,
+    giftLevel: u.payGrade?.level || undefined,
+    fanClub:
+      u.fansClubInfo?.fansClubName || u.fansClub?.data?.clubName || undefined,
+    fanLevel: identifier(u.fansClubInfo?.fansLevel, u.fansClub?.data?.level),
+    badgeCount: u.badgeList?.length || u.badgeImageList?.length || undefined,
+    anchor: identity.isAnchor || undefined,
+    moderator:
+      identity.isModeratorOfAnchor ||
+      u.userAttr?.isAdmin ||
+      u.userAttr?.isSuperAdmin ||
+      undefined,
+    subscriber:
+      identity.isSubscriberOfAnchor ||
+      u.subscribeInfo?.isSubscribedToAnchor ||
+      undefined,
+    follower: identity.isFollowerOfAnchor || undefined,
+    mutual: identity.isMutualFollowingWithAnchor || undefined,
+  };
+  return {
+    userId,
+    username,
+    nickname: u.nickname || undefined,
+    profile: Object.values(profile).some((v) => v != null)
+      ? profile
+      : undefined,
+    messageId: identifier(common?.msgId),
+    sourceAt: timestamp(common?.createTime),
+    roomId: identifier(common?.roomId, data.roomId),
+    comment:
+      data.comment ??
+      (typeof data.content === "string" ? data.content : undefined) ??
+      question?.content ??
+      question?.questionText,
+    language: data.contentLanguage || undefined,
+    questionId: identifier(question?.questionId),
+    mentionedId: identifier(data.atUser?.id),
+    mentionedUsername: data.atUser?.displayId || undefined,
+    giftId: identifier(data.giftId, gift?.id),
+    gift: gift?.giftName || gift?.name || gift?.describe || undefined,
+    diamondsPerGift: gift?.diamondCount,
+    recipientId: identifier(data.toUser?.id),
+    groupId: identifier(data.groupId),
+    repeatCount: data.repeatCount,
+    repeatEnd: data.repeatEnd,
+    comboCount: data.comboCount,
+    shareCount: data.shareCount,
+    shareType: data.shareType,
+    subMonth: data.subMonth,
+    memberCount: data.memberCount,
+    enterType: data.enterType,
+    emotes: (data.emoteList ?? data.emotes)
+      ?.map((e) => e.emoteId ?? e.emote?.emoteId)
+      .filter(Boolean),
+    pinnedMessageId: identifier(
+      data.chatMessage?.common?.msgId,
+      data.giftMessage?.common?.msgId,
+    ),
+    pinnedComment: data.chatMessage?.content,
+  };
+}
+
+// Archive decoded interaction messages only, never connection options or stream URLs.
+export function archiveMessage(row, data) {
+  const { at, ms, type, sequence, sourceAt, messageId, userId, roomId } = row;
+  return JSON.stringify(
+    { sequence, at, ms, type, sourceAt, roomId, messageId, userId, data },
+    (key, v) => {
+      if (
+        /^(signature|cookie|authorization|sessionid|accessToken|refreshToken|token|password|secret|streamUrl|stream_url|authToken)$/i.test(
+          key,
+        )
+      )
+        return undefined;
+      if (typeof v === "bigint") return String(v);
+      if (v?.type === "Buffer" && Array.isArray(v.data))
+        return { base64: Buffer.from(v.data).toString("base64") };
+      return v;
+    },
+  );
+}
+export function addParticipant(map, e) {
+  const key = e.userId
+    ? "id:" + e.userId
+    : e.profile?.secUid
+      ? "sec:" + e.profile.secUid
+      : e.username
+        ? "name:" + e.username.toLowerCase()
+        : null;
+  if (!key) return;
+  const p = map.get(key) ?? {
+    userId: e.userId,
+    username: e.username,
+    nickname: e.nickname,
+    profile: {},
+    firstAt: e.at,
+    events: {},
+    interactions: 0,
+    observedLikes: 0,
+  };
+  p.lastAt = e.at;
+  if (e.username) p.username = e.username;
+  if (e.nickname) p.nickname = e.nickname;
+  Object.assign(p.profile, e.profile);
+  p.interactions++;
+  p.events[e.type] = (p.events[e.type] ?? 0) + 1;
+  if (e.type === "like")
+    p.observedLikes =
+      e.likes == null || p.observedLikes == null
+        ? null
+        : p.observedLikes + Number(e.likes);
+  map.set(key, p);
+}

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="vi">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <link rel="icon" href="data:," /><title>LiveRecorder</title
+  ><link rel="stylesheet" href="/style.css" />
+  <header>
+    <div class="wrap">
+      <strong
+        ><b><i data-lucide="audio-lines"></i></b>LiveRecorder</strong
+      >
+      <nav>
+        <button id="archive" class="on">
+          <i data-lucide="library"></i>Phiên ghi</button
+        ><button id="dash">
+          <i data-lucide="chart-no-axes-combined"></i>Phân tích
+        </button>
+      </nav>
+      <span id="status"></span><button class="primary" id="record"></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="warning" role="alert"></div>
+    <div id="library">
+      <section>
+        <h1>Đang ghi <em id="running">0</em></h1>
+        <button id="storage" class="border">
+          <i data-lucide="hard-drive"></i><span id="disk">Nơi lưu</span
+          ><i data-lucide="settings-2"></i>
+        </button>
+      </section>
+      <div id="channels"></div>
+      <section class="history">
+        <h1>Thư viện <em id="saved"></em></h1>
+        <div class="filters">
+          <label
+            ><i data-lucide="search"></i
+            ><input
+              type="search"
+              id="lookup"
+              placeholder="Tìm kênh…"
+              aria-label="Tìm kênh"
+          /></label>
+          <select id="kind" aria-label="Trạng thái">
+            <option value="all">Tất cả phiên</option>
+            <option value="saved">Đã lưu</option>
+            <option value="partial">Gián đoạn</option>
+            <option value="failed">Ghi thất bại</option>
+          </select>
+          <select id="order" aria-label="Sắp xếp">
+            <option value="new">Mới nhất</option>
+            <option value="old">Cũ nhất</option>
+            <option value="long">Dài nhất</option>
+          </select>
+        </div>
+      </section>
+      <section class="bulk">
+        <label><input type="checkbox" id="all" />Chọn tất cả</label
+        ><button id="remove" disabled></button>
+      </section>
+      <article id="history"></article>
+      <button id="sample">
+        Xem dữ liệu mẫu <i data-lucide="arrow-up-right"></i>
+      </button>
+    </div>
+    <div id="panel" hidden>
+      <section class="title">
+        <div>
+          <button id="choose"></button>
+          <div id="meta"></div>
+        </div>
+        <button class="border" id="stopOne" hidden>Dừng ghi</button
+        ><button class="border" id="download">
+          <i data-lucide="download"></i>Xuất dữ liệu
+        </button>
+      </section>
+      <div id="cards"></div>
+      <div class="grid">
+        <div class="left">
+          <article id="studio" hidden>
+            <section>
+              <h2>Video phiên live</h2>
+              <small id="playStatus"></small>
+            </section>
+            <button id="prepare" class="border" hidden>
+              Tạo bản phát và ảnh mỗi 30 giây
+            </button>
+            <div id="player" hidden>
+              <video id="video" controls playsinline preload="metadata"></video>
+              <div class="tools">
+                <button id="back" title="Lùi 10 giây">
+                  <i data-lucide="rotate-ccw"></i>10s
+                </button>
+                <button id="forward" title="Tiến 10 giây">
+                  10s<i data-lucide="rotate-cw"></i>
+                </button>
+                <select id="speed" aria-label="Tốc độ phát">
+                  <option value=".5">0.5×</option>
+                  <option selected value="1">1×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2×</option>
+                </select>
+                <button id="edge">Về trực tiếp</button>
+                <button id="capture">
+                  <i data-lucide="camera"></i>Chụp ảnh
+                </button>
+              </div>
+            </div>
+            <section id="shotTitle">
+              <h2>Ảnh định kỳ</h2>
+              <small id="count"></small>
+            </section>
+            <div id="frames"></div>
+          </article>
+          <article>
+            <section>
+              <h2>Diễn biến phiên live</h2>
+              <select id="metric" aria-label="Chỉ số"></select>
+            </section>
+            <div id="graph"></div>
+          </article>
+          <article>
+            <section>
+              <h2>Phân bổ tương tác</h2>
+              <small id="total"></small>
+            </section>
+            <div id="distribution"></div>
+          </article>
+        </div>
+        <article class="feed">
+          <section>
+            <h2>Lịch sử tương tác</h2>
+            <select id="filter" aria-label="Lọc tương tác"></select>
+          </section>
+          <label
+            ><i data-lucide="search"></i
+            ><input
+              id="search"
+              placeholder="Tìm người dùng, nội dung…"
+              aria-label="Tìm tương tác"
+          /></label>
+          <div id="events"></div>
+        </article>
+      </div>
+    </div>
+  </main>
+  <dialog>
+    <section>
+      <h2 id="heading"></h2>
+      <button id="closeDialog" aria-label="Đóng">
+        <i data-lucide="x"></i>
+      </button>
+    </section>
+    <div id="body"></div>
+  </dialog>
+  <script src="/hls.js"></script>
+  <script src="/icons.js"></script>
+  <script type="module" src="/app.js"></script>
+</html>

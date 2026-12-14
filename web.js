@@ -1,0 +1,370 @@
+import { createInterface } from "node:readline";
+import { interaction } from "./participants.js";
+import { recordingRoot, configure, storage, indexSessions } from "./storage.js";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { createReadStream, existsSync, mkdtempSync } from "node:fs";
+import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { join, basename } from "node:path";
+
+import { parseQuality, parseInterval, prepare } from "./media.js";
+const preparing = new Set();
+const failed = new Set();
+const base = fileURLToPath(new URL(".", import.meta.url));
+const root = join(base, "recordings");
+await mkdir(root, { recursive: true, mode: 0o700 });
+const host = "127.0.0.1:" + (process.env.PORT || 7450);
+const jobs = new Map();
+const interrupted = new Set();
+const cache = new Map();
+// Earlier journals stored avatar URLs only in the detailed interaction archive.
+async function restoreAvatars(dir, rows) {
+  const bySequence = new Map();
+  for (const row of rows) {
+    if (row.sequence) bySequence.set(row.sequence, row);
+  }
+  if (!bySequence.size) return;
+  const input = createReadStream(join(dir, "interactions.jsonl"));
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  for await (const line of lines) {
+    try {
+      const { sequence, type, data } = JSON.parse(line);
+      const row = bySequence.get(sequence);
+      if (row?.type !== type || !row) continue;
+      const url = interaction(type, data).profile?.avatarUrl;
+      if (url) (row.profile ??= {}).avatarUrl = url;
+    } catch {
+      // Ignore incomplete records in the optional archive.
+    }
+  }
+}
+
+async function describe(id, { dir, disk }) {
+  const job = jobs.get(id);
+  const info = await stat(join(dir, "events.jsonl")).catch(() => null);
+  const size =
+    (await stat(join(dir, "video.mkv")).catch(() => null))?.size ??
+    (await stat(join(dir, "audio.m4a")).catch(() => null))?.size ?? 0;
+  const key = [
+    info?.mtimeMs,
+    size,
+    job?.stopping,
+    !!job,
+    interrupted.has(id),
+  ].join("/");
+  if (!job && !preparing.has(id) && cache.get(id)?.key === key)
+    return cache.get(id).item;
+  let last = {};
+  if (info?.size) {
+    const handle = await open(join(dir, "events.jsonl"), "r");
+    try {
+      const buffer = Buffer.alloc(Math.min(16384, info.size));
+      await handle.read(buffer, 0, buffer.length, info.size - buffer.length);
+      const lines = buffer.toString().split("\n");
+      last = JSON.parse(lines.at(-2) || "{}");
+    } catch {
+    } finally {
+      await handle.close();
+    }
+  }
+  const frames = (await readdir(join(dir, "media")).catch(() => []))
+    .filter((f) => /^frame-\d+\.jpg$/.test(f))
+    .sort();
+  const summary = job
+    ? null
+    : await readFile(join(dir, "summary.json"), "utf8")
+        .then(JSON.parse)
+        .catch(() => null);
+  const quality = job?.quality ?? last.quality ?? "best";
+  const recorded = quality === "none" ? last.connected : size;
+  const item = {
+    quality,
+    id,
+    disk,
+    size,
+    ms: last.ms ?? 0,
+    started: info?.birthtimeMs,
+    thumb: job ? frames.at(-1) : frames[0],
+    viewers: job ? last.viewers : summary?.peakViewers,
+    hearts: job ? last.hearts : summary?.lastTotalHearts,
+    status: job
+      ? job.stopping
+        ? "saving"
+        : recorded
+          ? "live"
+          : "connecting"
+      : !recorded
+        ? "failed"
+        : interrupted.has(id) ||
+            !summary ||
+            last.reason === "disconnected" ||
+            /^ffmpeg exit [1-9]/.test(last.reason)
+          ? "partial"
+          : "saved",
+  };
+  if (!job && !preparing.has(id)) cache.set(id, { key, item });
+  return item;
+}
+const files = [
+  "audio.m4a",
+  "video.mkv",
+  "minutes.csv",
+  "stats.csv",
+  "events.jsonl",
+  "participants.json",
+  "participants-supplement.json",
+  "interactions.jsonl",
+  "summary.json",
+];
+const server = createServer(async (req, res) => {
+  const send = (obj, status = 200) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(obj));
+  };
+  if (
+    req.headers.host !== host ||
+    (req.headers.origin && req.headers.origin !== "http://" + host)
+  )
+    return send({}, 403);
+  try {
+    const url = new URL(req.url, "http://" + host);
+    const path = url.pathname;
+    const media = path.match(
+      /^\/media\/([\w.-]+)\/(play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
+    );
+    if (media && ![".", ".."].includes(media[1])) {
+      const session = indexSessions().get(media[1]);
+      if (!session) return send({}, 404);
+      const file = join(session.dir, "media", media[2]);
+      if (!existsSync(file)) return send({}, 404);
+      res.setHeader(
+        "Content-Type",
+        media[2].endsWith("jpg")
+          ? "image/jpeg"
+          : media[2].endsWith("ts")
+            ? "video/mp2t"
+            : "application/vnd.apple.mpegurl",
+      );
+      res.setHeader("Cache-Control", "no-store");
+      return createReadStream(file)
+        .on("error", () => res.destroy())
+        .pipe(res);
+    }
+    if (
+      req.method === "POST" &&
+      path === "/prepare" &&
+      req.headers["x-recorder"] === "1"
+    ) {
+      const id = url.searchParams.get("id");
+      if (
+        !id ||
+        !/^[\w.-]+$/.test(id) ||
+        [".", ".."].includes(id) ||
+        jobs.has(id) ||
+        preparing.has(id)
+      )
+        return send({}, 400);
+      const dir = indexSessions().get(id)?.dir;
+      if (!dir) return send({}, 404);
+      if (!existsSync(join(dir, "video.mkv"))) return send({}, 404);
+      preparing.add(id);
+      failed.delete(id);
+      prepare(dir, 30)
+        .catch(() => failed.add(id))
+        .finally(() => {
+          cache.delete(id);
+          preparing.delete(id);
+        });
+      return send({});
+    }
+    if (req.method === "POST") {
+      if (req.headers["x-recorder"] !== "1") return send({}, 403);
+      if (path === "/storage") {
+        const disk = url.searchParams.get("disk");
+        if (!storage().options.some((o) => o.name === disk && o.online))
+          return send({ error: "Không thể dùng ổ này" }, 400);
+        try {
+          configure(disk);
+          return send({});
+        } catch (e) {
+          return send({ error: e.message }, 400);
+        }
+      }
+      if (path === "/delete") {
+        const id = url.searchParams.get("id");
+        const session = indexSessions().get(id);
+        if (!session || session.disk !== url.searchParams.get("disk"))
+          return send({ error: "Không tìm thấy phiên trên ổ đã chọn" }, 404);
+        if (
+          jobs.has(id) ||
+          preparing.has(id) ||
+          !existsSync(join(session.dir, "summary.json")) ||
+          !existsSync(join(session.dir, "events.jsonl"))
+        )
+          return send({ error: "Phiên chưa kết thúc hoặc đang xử lý" }, 409);
+        if (req.headers["x-confirm-delete"] !== id) return send({}, 403);
+        preparing.add(id);
+        try {
+          await rm(session.dir, { recursive: true });
+          cache.delete(id);
+          interrupted.delete(id);
+          failed.delete(id);
+          return send({});
+        } finally {
+          preparing.delete(id);
+        }
+      }
+      if (path === "/stop") {
+        const key = url.searchParams.get("id");
+        const job = jobs.get(key);
+        if (!job) return send({ error: "Phiên đã kết thúc" }, 404);
+        if (job.stopping) return send({});
+        job.stopping = true;
+        job.child.kill("SIGINT");
+        return send({});
+      }
+      const name = url.searchParams
+        .get("name")
+        ?.match(
+          /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]{1,64})(?:\/live\/?(?:\?.*)?)?$/,
+        )?.[1];
+      if (path !== "/start" || !name)
+        return send({ error: "Tên tài khoản không hợp lệ" }, 400);
+      if (
+        [...jobs.values()].some(
+          (j) => j.name.toLowerCase() === name.toLowerCase(),
+        )
+      )
+        return send({ error: "Kênh này đang được ghi" }, 409);
+      let interval, quality;
+      try {
+        quality = parseQuality(url.searchParams.get("quality") ?? "best");
+        interval = ["none", "audio"].includes(quality)
+          ? 0
+          : parseInterval(url.searchParams.get("interval") ?? "30");
+      } catch (e) {
+        return send({ error: e.message }, 400);
+      }
+      let target;
+      try {
+        target = recordingRoot();
+      } catch (e) {
+        return send({ error: e.message }, 400);
+      }
+      const dir = mkdtempSync(
+        join(
+          target,
+          name + "-" + new Date().toISOString().replaceAll(":", "-") + "-",
+        ),
+      );
+      const id = basename(dir);
+      const child = spawn(
+        process.execPath,
+        ["record.js", name, String(interval), quality],
+        {
+          cwd: base,
+          env: { ...process.env, LIVE_RECORDER_DIR: dir },
+          stdio: ["ignore", "ignore", "inherit"],
+        },
+      );
+      jobs.set(id, { child, name, quality, stopping: false });
+      child.once("error", () => interrupted.add(id));
+      child.once("close", (code) => {
+        if (code !== 0) interrupted.add(id);
+        jobs.delete(id);
+      });
+      return send({ id });
+    }
+    if (path === "/sessions" || path === "/data" || path === "/download") {
+      const index = indexSessions();
+      const ids = [...index.keys()].sort((a, b) =>
+        b.slice(b.indexOf("-")).localeCompare(a.slice(a.indexOf("-"))),
+      );
+      if (path === "/sessions") {
+        const sessions = await Promise.all(
+          ids.map((id) => describe(id, index.get(id))),
+        );
+        return send({
+          ids,
+          supportsQuality: true,
+          active: [...jobs.keys()],
+          storage: storage(),
+          sessions,
+        });
+      }
+      const id = url.searchParams.get("id");
+      if (!ids.includes(id)) return send({}, 404);
+      const dir = index.get(id).dir;
+      const available = files.filter((f) => existsSync(join(dir, f)));
+      if (path === "/download") {
+        const f = url.searchParams.get("file");
+        if (!available.includes(f)) return send({}, 404);
+        res.setHeader(
+          "Content-Disposition",
+          'attachment; filename="' + id + "-" + f + '"',
+        );
+        return createReadStream(join(dir, f))
+          .on("error", () => res.destroy())
+          .pipe(res);
+      }
+      const raw = available.includes("events.jsonl")
+        ? await readFile(join(dir, "events.jsonl"), "utf8")
+        : "";
+      const rows = raw.split("\n").slice(0, -1).map((line) => JSON.parse(line));
+      if (available.includes("interactions.jsonl") && !rows.some((r) => r.profile?.avatarUrl))
+        await restoreAvatars(dir, rows).catch(() => {});
+      const mediaDir = join(dir, "media");
+      const entries = await readdir(mediaDir).catch(() => []);
+      const interval = Number(
+        await readFile(join(mediaDir, "interval"), "utf8").catch(() => 0),
+      );
+      return send({
+        media: {
+          interval,
+          ready: entries.includes("play.m3u8"),
+          frames: entries.filter((f) => /^frame-\d{6,}\.jpg$/.test(f)).sort(),
+          busy: preparing.has(id),
+          failed: failed.has(id),
+        },
+        available,
+        rows,
+      });
+    }
+    let asset = {
+      "/": "public/index.html",
+      "/hls.js": "node_modules/hls.js/dist/hls.min.js",
+      "/app.js": "public/app.js",
+      "/style.css": "public/style.css",
+      "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
+    }[path];
+    if (
+      /^\/be-vietnam-pro-(latin|vietnamese)-[4567]00-normal\.woff2$/.test(path)
+    )
+      asset = "node_modules/@fontsource/be-vietnam-pro/files" + path;
+    if (!asset) return send({}, 404);
+    res.setHeader(
+      "Content-Type",
+      {
+        html: "text/html",
+        js: "text/javascript",
+        css: "text/css",
+        woff2: "font/woff2",
+      }[asset.split(".").pop()],
+    );
+    res.end(await readFile(join(base, asset)));
+  } catch {
+    send({ error: "Không đọc được dữ liệu" }, 500);
+  }
+});
+server.listen(Number(host.split(":")[1]), "127.0.0.1", () =>
+  console.log("http://" + host),
+);
+for (const sig of ["SIGINT", "SIGTERM"])
+  process.on(sig, () => {
+    for (const job of jobs.values()) job.child.kill("SIGINT");
+    server.close();
+  });

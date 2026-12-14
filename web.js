@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { join, basename } from "node:path";
 
 import { parseQuality, parseInterval, prepare } from "./media.js";
+import { findMusic, musicData, parseStart } from "./music.js";
+const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
 const base = fileURLToPath(new URL(".", import.meta.url));
@@ -109,6 +111,7 @@ async function describe(id, { dir, disk }) {
 const files = [
   "audio.m4a",
   "video.mkv",
+  "music.json",
   "minutes.csv",
   "stats.csv",
   "events.jsonl",
@@ -183,6 +186,24 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST") {
       if (req.headers["x-recorder"] !== "1") return send({}, 403);
+      if (path === "/music") {
+        const id = url.searchParams.get("id");
+        const start = parseStart(url.searchParams.get("start"));
+        if (start === null) return send({ error: "Mốc video không hợp lệ" }, 400);
+        const dir = indexSessions().get(id)?.dir;
+        if (!dir || !existsSync(join(dir, "video.mkv")))
+          return send({ error: "Không tìm thấy video" }, 404);
+        if (jobs.has(id) || preparing.has(id) || scanning.has(id))
+          return send({ error: "Phiên đang ghi hoặc đang xử lý" }, 409);
+        scanning.add(id);
+        try {
+          return send({ track: await findMusic(dir, start) });
+        } catch (error) {
+          return send({ error: error.code ? "Không đọc hoặc lưu được dữ liệu nhạc" : error.message }, 502);
+        } finally {
+          scanning.delete(id);
+        }
+      }
       if (path === "/storage") {
         const disk = url.searchParams.get("disk");
         if (!storage().options.some((o) => o.name === disk && o.online))
@@ -201,6 +222,7 @@ const server = createServer(async (req, res) => {
           return send({ error: "Không tìm thấy phiên trên ổ đã chọn" }, 404);
         if (
           jobs.has(id) ||
+          scanning.has(id) ||
           preparing.has(id) ||
           !existsSync(join(session.dir, "summary.json")) ||
           !existsSync(join(session.dir, "events.jsonl"))
@@ -325,6 +347,8 @@ const server = createServer(async (req, res) => {
       return send({
         media: {
           interval,
+          music: available.includes("video.mkv") && !jobs.has(id)
+            ? await musicData(dir) : null,
           ready: entries.includes("play.m3u8"),
           frames: entries.filter((f) => /^frame-\d{6,}\.jpg$/.test(f)).sort(),
           busy: preparing.has(id),

@@ -1031,6 +1031,7 @@ $("library").onclick = (e) => {
 $("sample").onclick = () => selectSession(demo);
 let switching = false;
 function showLibrary() {
+  setupMusic(null);
   revision++;
   switching = false;
   video.pause();
@@ -1236,7 +1237,109 @@ let playingId,
   origin = 0,
   frameKey = "",
   frameNames = [];
+let music;
+function setupMusic(data) {
+  $("music").hidden = !data;
+  if (data && music?.id === id && music.source === data.source) return;
+  music = data && { ...data, id };
+  $("musicStatus").textContent = "";
+  $("tracks").replaceChildren();
+  if (music) {
+    for (const [start, track] of Object.entries(music.tracks))
+      if (track) addTrack(Number(start), track);
+    updateMusic();
+  }
+}
+function addTrack(start, track) {
+  const row = document.createElement("div");
+  row.dataset.start = start;
+  const jump = document.createElement("button");
+  jump.textContent = time(start * 1000);
+  jump.title = "Tua đến đoạn nhạc";
+  jump.onclick = () => seek(start);
+  const title = document.createElement("span");
+  title.textContent = [track.title, track.artist].filter(Boolean).join(" · ");
+  row.append(jump, title);
+  if (/^https:\/\//i.test(track.url)) {
+    const link = document.createElement("a");
+    link.href = track.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Mở ↗";
+    row.append(link);
+  }
+  const list = $("tracks");
+  const next = Array.from(list.children).find((el) => Number(el.dataset.start) > start);
+  list.insertBefore(row, next ?? null);
+}
+function currentStart() {
+  return Math.floor(video.currentTime / music.seconds) * music.seconds;
+}
+function updateMusic() {
+  if (!music) return;
+  const start = currentStart();
+  const track = music.tracks[start];
+  const ready = Number.isFinite(video.duration) && video.duration > 0;
+  $("identify").disabled = !ready || !!music.running;
+  $("scan").disabled = !ready || music.running === "single" || !!music.stop;
+  $("scan").textContent = music.stop ? "Đang dừng…" :
+    music.running === "all" ? "Dừng quét" : "Quét cả video";
+  $("nowMusic").textContent = !ready ? "Đang tải thời lượng…" :
+    time(start * 1000) + " – " + time(Math.min(start + music.seconds, video.duration) * 1000) +
+    " · " + (track === undefined ? "Chưa tìm" : track === null ? "Không nhận diện được" :
+      [track.title, track.artist].filter(Boolean).join(" · "));
+}
+function musicSamples(job, duration) {
+  const starts = [];
+  const skipSeconds = 36;
+  for (let start = 0; start + 1 <= duration; start += job.seconds + skipSeconds) {
+    if (!Object.hasOwn(job.tracks, start)) starts.push(start);
+  }
+  return starts;
+}
+async function scanMusic(all) {
+  const job = music;
+  if (!job || job.running) return;
+  job.running = all ? "all" : "single";
+  updateMusic();
+  const status = $("musicStatus");
+  const starts = all ? musicSamples(job, video.duration) : [currentStart()];
+  try {
+    for (const [index, start] of starts.entries()) {
+      if (job.stop) break;
+      if (Object.hasOwn(job.tracks, start)) continue;
+      const progress = all ? (index + 1) + "/" + starts.length + " · " : "";
+      status.textContent = progress + "Đang tìm từ " + time(start * 1000) + "…";
+      const { track } = await api("/music?id=" + job.id + "&start=" + start, true);
+      if (music !== job) return;
+      job.tracks[start] = track;
+      if (!available.includes("music.json")) available.push("music.json");
+      if (track) addTrack(start, track);
+      updateMusic();
+    }
+    status.textContent = job.stop ? "Đã dừng quét" : all ?
+      "Đã quét xong · " + $("tracks").childElementCount + " đoạn có nhạc được nhận diện" :
+      time(starts[0] * 1000) + " · " + (job.tracks[starts[0]]?.title ?? "Không nhận diện được bài hát");
+  } catch (error) {
+    if (music === job) status.textContent = error.message;
+  } finally {
+    job.running = null;
+    job.stop = false;
+    updateMusic();
+  }
+}
+$("identify").onclick = () => scanMusic(false);
+$("scan").onclick = () => {
+  if (music.running) {
+    music.stop = true;
+    updateMusic();
+  } else scanMusic(true);
+};
+video.addEventListener("timeupdate", updateMusic);
+video.addEventListener("durationchange", updateMusic);
+
 function updateMedia(media, rows) {
+  setupMusic(media?.ready && !media.busy ? media.music : null);
   const active = state.active.includes(id);
   origin = rows.find((e) => e.type === "videoStart")?.ms || 0;
   playbackClock.textContent =

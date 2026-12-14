@@ -1153,3 +1153,35 @@ dialog summary {
 #body h3 {
   font-size: 14px;
 }
+#music {
+  border-top: 1px solid var(--line);
+  padding: 8px 0 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#music strong,
+#tracks div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#tracks {
+  max-height: 200px;
+  overflow: auto;
+}
+#tracks div {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+#tracks a {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#music button,
+#musicStatus,
+#tracks a {
+  color: var(--p);
+}
+#musicStatus:not(:empty) {
+  margin-top: 6px;
+}

@@ -92,3 +92,24 @@ Danh sách tương tác và hồ sơ tải ảnh đại diện từ URL HTTPS do
 Dữ liệu tùy từng thông điệp. Giá trị mặc định của giao thức có thể là 0, false hoặc chuỗi trống. Vai trò hiển thị là vai trò từng quan sát được trong phiên. Không ghép chỉ theo biệt danh. Số sự kiện quà không đồng nghĩa số món quà vì combo có thể có nhiều cập nhật. Mã định danh lớn lưu dưới dạng chuỗi. Trường sourceAt lấy từ thời điểm tạo tin phía TikTok khi có, còn at là thời điểm nhận. Hai mốc có thể khác nhau nếu máy chủ gửi lại tin cũ.
 
 Không truy vấn trang cá nhân ngoài luồng. Các URL ảnh có thể hết hạn. Tệp chi tiết có thể lớn và chứa thông tin nhận diện, chỉ chia sẻ sau khi kiểm tra nội dung. Dữ liệu cá nhân bị thiếu trong phiên cũ không thể suy ra từ biệt danh.
+
+## Tìm nhạc bằng ShazamKit
+
+Tính năng này dùng macOS 13 trở lên, Xcode có Swift và SDK ShazamKit, FFmpeg và kết nối mạng. Trong tài khoản Apple Developer, [bật ShazamKit ở App Services cho App ID](https://developer.apple.com/help/account/services/shazamkit). Chọn chứng chỉ Apple Development thuộc cùng nhóm với App ID. Liệt kê chứng chỉ bằng `security find-identity -v -p codesigning`.
+
+Cấu hình mặc định dùng Bundle ID `vn.devt.music` và chứng chỉ `Apple Development`. Chạy các lệnh sau khi thiết lập lần đầu hoặc khi đổi cấu hình. Nếu máy chủ đang ghi, hãy chờ mọi phiên kết thúc trước khi khởi động lại.
+
+```sh
+npm run build:shazam
+npm run web
+```
+
+Để dùng App ID khác hoặc chọn giữa nhiều chứng chỉ, đặt biến môi trường `SHAZAM_APP_ID` và `SHAZAM_SIGN_ID` trước khi build. Giá trị ký có thể là tên hoặc mã băm chứng chỉ.
+
+Trong **Thư viện**, mở video đã ghi xong và tạo bản phát nếu cần. Tua tới vị trí muốn tra rồi chọn **Tìm nhạc đoạn này**. Video được chia thành các đoạn 12 giây tính từ đầu. Mỗi đoạn trả tối đa một bài. Đoạn cuối dưới một giây được bỏ qua. Bấm mốc thời gian bên cạnh tên bài để nghe lại.
+
+**Quét cả video** lấy 12 giây rồi bỏ qua 36 giây trên dòng thời gian video. Các mẫu bắt đầu ở giây 0, 48, 96… tương ứng tối đa 75 lần tra mỗi giờ video. Mẫu cuối cần ít nhất một giây âm thanh. Ứng dụng dùng lại kết quả đã lưu tại đúng mốc quét. Dùng **Tìm nhạc đoạn này** để kiểm tra thêm ở vị trí bất kỳ.
+
+Giữ phiên mở trong khi quét. **Dừng quét** cho phép hoàn tất đoạn hiện tại. Khi quét lại, ứng dụng dùng kết quả đã lưu, kể cả đoạn không nhận diện được, và thử lại những đoạn gặp lỗi. Có thể tải music.json trong **Xuất dữ liệu**. Các khóa trong tracks là số giây từ đầu video.
+
+FFmpeg trích âm thanh cục bộ từ video.mkv. ShazamKit gửi dấu vân tay âm thanh tới dịch vụ của Apple. Ứng dụng xóa bản WAV tạm sau mỗi lượt tìm. Nhạc nền nhỏ, lời nói chồng lên nhạc hoặc bản phối khác có thể khiến việc nhận diện thất bại.

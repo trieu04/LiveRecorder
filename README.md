@@ -31,7 +31,7 @@ Công cụ dùng tiktok-live-connector với dịch vụ ký mặc định bên 
 
 Chạy `npm run web` và mở http://127.0.0.1:7450 trên máy này. Có thể đổi cổng bằng biến PORT. Chọn **Ghi phiên mới**, nhập @username hoặc URL TikTok LIVE, rồi chọn **Dừng ghi** khi hoàn tất. Giữ máy chủ chạy trong lúc ghi. Đóng tab không dừng phiên ghi.
 
-**Thư viện** cho phép chọn phiên cũ hoặc dữ liệu mẫu. Giao diện cập nhật mỗi 4 giây khi ghi qua web. Biểu đồ người xem và tổng tim lấy giá trị cuối mỗi khoảng, bình luận và sự kiện quà tính theo từng khoảng. Mốc thời gian trên biểu đồ, tương tác và ảnh dùng giờ Việt Nam (UTC+7). **Xuất dữ liệu** cho phép tải từng tệp, gồm cả video MKV nếu có.
+**Thư viện** cho phép chọn phiên cũ hoặc dữ liệu mẫu. Giao diện cập nhật mỗi 4 giây khi ghi qua web. Biểu đồ người xem và tổng tim lấy giá trị cuối mỗi khoảng, bình luận và sự kiện quà tính theo từng khoảng. Mốc thời gian trên biểu đồ, tương tác và ảnh dùng giờ Việt Nam (UTC+7). **Tệp gốc** cho phép tải từng tệp, gồm cả video MKV nếu có.
 
 Chạy `node check.mjs` khi máy chủ đang mở ở cổng mặc định để kiểm tra giao diện với Chrome trên macOS.
 
@@ -45,7 +45,7 @@ Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cù
 | `hd` | Ưu tiên luồng HD1 |
 | `sd` | Ưu tiên luồng SD1 |
 | `low` | Ưu tiên mức thấp nhất (SD2) |
-| `audio` | Chỉ lưu âm thanh gốc vào audio.m4a, tải trong **Xuất dữ liệu** |
+| `audio` | Chỉ lưu âm thanh gốc vào audio.m4a, tải trong **Tệp gốc** |
 | `none` | Chỉ lưu dữ liệu, bỏ qua tải luồng và FFmpeg |
 
 Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt chụp ảnh và phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
@@ -55,21 +55,21 @@ Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cù
 Trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đến 3600 giây. Mặc định là 30 giây, nhập 0 để tắt. Với CLI, chạy `npm start -- @username 15` để chụp mỗi 15 giây. Cần FFmpeg trong PATH.
 
 - Video gốc vẫn là MKV. Trong thư mục con `media`, FFmpeg tạo danh sách phát HLS, các đoạn TS và ảnh JPEG từ khung hình đầu tiên rồi theo chu kỳ. Ảnh chỉ gồm nội dung video nguồn. Số thứ tự ảnh bắt đầu từ 0, nhân với chu kỳ để ra số giây gần đúng.
-- Bản phát HLS dùng thêm dung lượng, thường xấp xỉ một bản video nữa. Bản phát cũng giữ nguyên codec. Nếu trình duyệt không hỗ trợ, tải MKV trong **Xuất dữ liệu**. Phát trực tiếp có độ trễ phụ thuộc kích thước đoạn và bộ đệm.
-- Bấm ảnh hoặc thời gian tương tác để tua. **Chụp ảnh** tải khung hình hiện tại xuống máy. Dùng nút tải trên từng ảnh để lấy JPEG định kỳ.
+- Bản phát HLS dùng thêm dung lượng, thường xấp xỉ một bản video nữa. Bản phát cũng giữ nguyên codec. Nếu trình duyệt không hỗ trợ, tải MKV trong **Tệp gốc**. Phát trực tiếp có độ trễ phụ thuộc kích thước đoạn và bộ đệm.
+- Bấm trên dải ảnh của timeline hoặc thời gian tương tác để tua. **Chụp ảnh** tải khung hình hiện tại xuống máy.
 - Với bản ghi cũ chưa có HLS, chọn **Tạo bản phát và ảnh mỗi 30 giây** khi đã ghi xong.
 
 ## Quản lý nhiều phiên trên web
 
 - Chọn **Ghi phiên mới** rồi chọn từ **Kênh gần đây** hoặc nhập mỗi kênh trên một dòng. Danh sách ưu tiên phiên gần nhất và bỏ các kênh trùng. Các phiên bắt đầu cùng lúc dùng chung khoảng chụp đã chọn. Để đặt khoảng chụp khác nhau, mở thêm lượt ghi. Máy chủ từ chối ghi trùng kênh đang chạy.
 - Mỗi thẻ hiển thị ảnh định kỳ mới nhất nếu có, thời lượng phiên, người xem, tim và dung lượng MKV. Chọn thẻ để xem chi tiết. **Dừng** chỉ kết thúc kênh đã chọn.
-- Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng phiên tính cả thời gian kết nối nên có thể dài hơn video.
+- Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng video dựa trên bản phát HLS khi có.
 - Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh. Dừng máy chủ web sẽ dừng mọi phiên do máy chủ đó khởi chạy.
-- Chạy `node check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng.
+- Chạy `node check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
 
 ## Ổ lưu trữ và xóa phiên
 
-Chọn nút ổ đĩa trên màn hình Phiên ghi để đổi nơi lưu cho các phiên mới trên web và CLI. Ổ ngoài dùng thư mục LiveRecorder/recordings ở cấp gốc. Ứng dụng nhớ lựa chọn trong storage.local.json, tìm các ổ theo tên gắn trên macOS và đọc cả thư viện cũ trên máy. Nếu ổ đã chọn bị tháo, cần gắn lại hoặc đổi nơi lưu trước khi ghi. Không tháo ổ trong lúc đang ghi.
+Chọn nút ổ đĩa trong Thư viện để đổi nơi lưu cho các phiên mới trên web và CLI. Ổ ngoài dùng thư mục LiveRecorder/recordings ở cấp gốc. Ứng dụng nhớ lựa chọn trong storage.local.json, tìm các ổ theo tên gắn trên macOS và đọc cả thư viện cũ trên máy. Nếu ổ đã chọn bị tháo, cần gắn lại hoặc đổi nơi lưu trước khi ghi. Không tháo ổ trong lúc đang ghi.
 
 Nút thùng rác xóa một phiên. Để xóa nhiều phiên, đánh dấu từng dòng hoặc chọn tất cả kết quả đang lọc rồi nhấn Xóa đã chọn. Sau khi xác nhận, ứng dụng xóa vĩnh viễn cả thư mục phiên, gồm video, ảnh, nhật ký và báo cáo. Phiên đang ghi hoặc đang tạo bản phát được bảo vệ.
 
@@ -106,10 +106,37 @@ npm run web
 
 Để dùng App ID khác hoặc chọn giữa nhiều chứng chỉ, đặt biến môi trường `SHAZAM_APP_ID` và `SHAZAM_SIGN_ID` trước khi build. Giá trị ký có thể là tên hoặc mã băm chứng chỉ.
 
-Trong **Thư viện**, mở video đã ghi xong và tạo bản phát nếu cần. Tua tới vị trí muốn tra rồi chọn **Tìm nhạc đoạn này**. Video được chia thành các đoạn 12 giây tính từ đầu. Mỗi đoạn trả tối đa một bài. Đoạn cuối dưới một giây được bỏ qua. Bấm mốc thời gian bên cạnh tên bài để nghe lại.
+Mở video đã ghi xong, tạo bản phát nếu cần rồi bấm **ShazamKit** trên timeline. Chọn **Tìm tại đây** để tra một mẫu hoặc quét hàng loạt trên **Toàn phiên**, **Từ con trỏ đến cuối** hay **Vùng đã chọn**. Nếu bạn đã kéo chọn vùng, hộp thoại ưu tiên vùng đó. Quét vẫn chạy khi đóng hộp thoại và ở lại phiên.
 
-**Quét cả video** lấy 12 giây rồi bỏ qua 36 giây trên dòng thời gian video. Các mẫu bắt đầu ở giây 0, 48, 96… tương ứng tối đa 75 lần tra mỗi giờ video. Mẫu cuối cần ít nhất một giây âm thanh. Ứng dụng dùng lại kết quả đã lưu tại đúng mốc quét. Dùng **Tìm nhạc đoạn này** để kiểm tra thêm ở vị trí bất kỳ.
+Mỗi mẫu dài tối đa 12 giây, căn theo mốc 12 giây của từng lần ghi. Mẫu đầu chứa điểm bắt đầu quét nên có thể bao gồm vài giây ngoài vùng chọn. Các mức nhanh, vừa và kỹ lấy mẫu cách nhau 48, 24 và 12 giây. Mẫu cuối dưới một giây được bỏ qua. Kết quả được lưu theo từng tệp ghi gốc và mốc 12 giây, kể cả mẫu không khớp bài nào. Khi đổi tần suất, chọn vùng khác hoặc tải lại trang, ShazamKit hiển thị số mẫu đã lưu và chỉ quét các mốc còn thiếu. Ví dụ, quét mức Vừa từ giây 29 trong video 2 phút lưu các mốc 24, 48, 72 và 96. Quét Kỹ toàn phiên sau đó chỉ cần thêm 6 mẫu.
 
-Giữ phiên mở trong khi quét. **Dừng quét** cho phép hoàn tất đoạn hiện tại. Khi quét lại, ứng dụng dùng kết quả đã lưu, kể cả đoạn không nhận diện được, và thử lại những đoạn gặp lỗi. Có thể tải music.json trong **Xuất dữ liệu**. Các khóa trong tracks là số giây từ đầu video.
+Bấm **Dừng quét** để dừng sau mẫu hiện tại. **Tiếp tục quét** xử lý phần còn lại trong phiên đang mở. Nếu một mẫu gặp lỗi, các mẫu sau vẫn được xử lý. Sau ba lỗi liên tiếp, ứng dụng tạm dừng. Dùng **Thử lại mốc lỗi** để chỉ quét lại các mẫu bị lỗi.
+
+Timeline gom các lần nhận diện cùng tên bài và nghệ sĩ cách nhau tối đa 48 giây, trừ khi có bài khác hoặc khoảng trống giữa các lần ghi. Đây là khoảng thời gian ước tính theo mẫu. Rê chuột để xem tên bài và nghệ sĩ. Lịch sử gom mỗi bài thành một dòng, bấm từng khoảng thời gian để nghe lại.
 
 FFmpeg trích âm thanh cục bộ từ video.mkv. ShazamKit gửi dấu vân tay âm thanh tới dịch vụ của Apple. Ứng dụng xóa bản WAV tạm sau mỗi lượt tìm. Nhạc nền nhỏ, lời nói chồng lên nhạc hoặc bản phối khác có thể khiến việc nhận diện thất bại.
+
+### Quản lý phiên live bị gián đoạn
+
+- Thư viện tự nhóm các video theo tài khoản và mã phòng TikTok trong sự kiện `connected`. Các bản ghi có mã phòng khác nhau hoặc thiếu mã xác thực, bản ghi chỉ có âm thanh và nhật ký riêng vẫn được liệt kê độc lập.
+- Trong **Phòng xem**, trình phát nối các lần ghi theo thứ tự bắt đầu, bỏ qua thời gian không có video. Chọn **Lần ghi** để xem từng mốc nối và khoảng thời gian bị thiếu. Hàng **Đoạn ghi** hiển thị các mốc chia đoạn hoặc các lần ghi theo tab đang chọn. Những lần ghi liền nhau tạo thành một dải liên tục. Khoảng thiếu hình được để trống theo thời gian thực, ước tính từ giờ bắt đầu ghi và thời lượng HLS. Rê chuột vào khoảng trống để xem thời gian bị thiếu. Nếu chưa có bản phát, dùng nút tạo bản phát trong trình xem.
+- **Đoạn** chia riêng từng lần ghi thành các phần 10 phút. Nét đứt ngắn trên hàng Đoạn ghi phân cách các phần trong cùng một lần ghi. Bấm **10 phút / đoạn** để đổi từ 1 đến 999 phút cho toàn thư viện trên trình duyệt này. Mỗi đoạn có mốc phát, giờ thực và số tương tác. Có thể lọc lịch sử theo đoạn đang xem.
+- Timeline dùng chung trục thời gian cho ảnh, các mẫu nhạc ShazamKit và tương tác. Mỗi hàng biểu đồ có thang riêng. Rê chuột để xem trước mốc thời gian, bấm hoặc kéo để tua. Phím trái/phải dịch một giây, giữ Shift để dịch 10 giây. Dùng nút thu phóng để xem chi tiết và bấm số lần phóng để xem lại toàn bộ phiên.
+- Phiên **Chỉ dữ liệu** và **Âm thanh** có timeline theo nhật ký, gồm các đoạn ghi và các hàng tương tác. Bấm mốc tương tác hoặc biểu đồ để di chuyển con trỏ. Với phiên âm thanh, tệp M4A nằm trong **Tệp gốc**. Di chuyển con trỏ trên timeline không phát âm thanh.
+- Bấm **Chọn vùng** rồi kéo theo một trong hai hướng, hoặc giữ Shift và kéo để lọc thẻ thống kê, biểu đồ và lịch sử tương tác. Tổng tim trong vùng là tổng số tim quan sát được qua các sự kiện. Combo quà tính tại mốc bắt đầu. **Bỏ chọn** hoặc phím Esc khi đang ở timeline sẽ khôi phục toàn phiên.
+- Thanh cuộn ngang luôn hiển thị. Khi phóng to, có thể kéo thanh cuộn hoặc dùng phím trái/phải khi thanh được chọn.
+- Ghép và chia đoạn chỉ thay đổi cách duyệt và phát lại. **Tệp gốc** cho phép tải dữ liệu theo từng lần ghi. Nếu xác nhận xóa một phiên, tất cả bản ghi trong danh sách xác nhận sẽ bị xóa.
+
+URL lưu phiên đang xem, mốc phát, vùng thống kê, bộ lọc, mức thu phóng và tab Đoạn hoặc Lần ghi. Khi tải lại, trình phát mở ở mốc đã lưu và chờ bạn bấm phát. Quá trình quét nhạc dừng khi tải lại, các kết quả đã lưu vẫn còn.
+
+### Diễn biến phiên live
+
+Có thể chọn từng loại tương tác trong nhật ký để xem số lượt theo thời gian. **Thả tim** cộng số tim phát sinh trong từng khoảng. **Tổng tim** hiển thị số tích lũy. **Vào phòng** tính cả lượt quay lại của cùng một người.
+
+Chọn **Toàn live**, **2 giờ trước**, **1 giờ trước**, **30 phút trước** hoặc **Vùng chọn**. Các khoảng gần nhất tính đến cuối phiên đã lưu hoặc mốc dữ liệu mới nhất khi đang ghi. Kéo chọn một vùng trên timeline sẽ chuyển biểu đồ sang vùng đó. Đổi khoảng thời gian của biểu đồ vẫn giữ vùng chọn cho thẻ thống kê và lịch sử tương tác.
+
+Chọn chỉ số **Quà tặng · Lượt và xu** để xem biểu đồ hai trục. Đường tím biểu thị lượt tặng (trục trái), đường cam nét đứt biểu thị số xu (trục phải). Chọn độ dài khoảng, rê chuột để xem chi tiết hoặc bấm để tua đến lượt tặng đầu tiên trong khoảng. Tất cả biểu đồ dùng chung khoảng gom dữ liệu tự động hoặc 1, 5, 10, 15, 30, 60 phút. URL ghi nhớ lựa chọn này.
+
+- Giao diện gộp các cập nhật cùng người gửi, quà, người nhận và nhóm combo thành một lượt tại mốc đầu tiên. Số món là giá trị tích lũy cao nhất của combo. Các bản tin trùng mã và số lượng chỉ tính một lần. Nhật ký và báo cáo gốc vẫn giữ số thông báo.
+- Giá mỗi món ưu tiên giá trị TikTok ghi nhận trong `diamondsPerGift`, sau đó đến giá thống nhất theo mã quà trong cùng phiên. Khi thiếu dữ liệu, ứng dụng tra theo mã hoặc tên có giá duy nhất trong bản danh mục rút gọn từ `devT-Live/minelive/config/gift_catalog.json` ngày 10/12/2026.
+- Tổng xu là tổng số món nhân với đơn giá của từng quà. Nếu thiếu giá, ứng dụng ghi rõ số món chưa tính và hiển thị tổng xu đã xác định.

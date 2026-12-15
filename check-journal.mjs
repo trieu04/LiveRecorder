@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  const sessions = ["none", "audio"].map((quality) => ({
+    id: quality + "-2026-12-12T00-00-00Z-abcdef",
+    quality,
+    ms: 1200000,
+    size: quality === "none" ? 0 : 1200,
+    started: Date.now(),
+    status: "saved",
+    disk: "",
+  }));
+  await page.route("**/sessions", (route) =>
+    route.fulfill({
+      json: {
+        ids: sessions.map((s) => s.id),
+        sessions,
+        active: [],
+        storage: { disk: "", options: [] },
+      },
+    }),
+  );
+  await page.route("**/data?*", (route) =>
+    route.fulfill({
+      json: {
+        available: route.request().url().includes("audio-")
+          ? ["audio.m4a"]
+          : [],
+        rows: [
+          { type: "connected", ms: 0 },
+          { type: "chat", ms: 5000, comment: "Hello" },
+          { type: "like", likes: 8, ms: 720000 },
+          { type: "stop", ms: 1200000 },
+        ],
+        media: { ready: false, frames: [], interval: 0 },
+      },
+    }),
+  );
+  await page.goto("http://127.0.0.1:7450");
+  for (const { id, quality } of sessions) {
+    await page.setViewportSize({
+      width: quality === "audio" ? 390 : 1280,
+      height: 850,
+    });
+    await page.click('.replay[data-open="' + id + '"]');
+    await page.waitForSelector("#timeline.journal");
+    assert.equal(
+      await page.innerText("#recordLaneName"),
+      quality === "audio" ? "Âm thanh" : "Dữ liệu",
+    );
+    assert.ok(await page.isHidden("#studio"));
+    assert.equal(await page.locator("#layers .bars").count(), 4);
+    assert.equal(await page.locator(".laneNames span:visible").count(), 6);
+    assert.equal(await page.locator("#chapters button").count(), 2);
+    await page.locator(".stamp").first().click();
+    assert.match(await page.innerText("#position"), /00:12:00/);
+    await page.check("#limitFeed");
+    assert.equal(await page.locator(".stamp").count(), 1);
+    await page.locator("#rail").press("ArrowRight");
+    await page.click("#zoomIn");
+    await page.reload();
+    await page.waitForSelector("#timeline.journal");
+    await page.waitForFunction(
+      () => document.querySelector("#zoom").value === "2",
+    );
+    assert.match(await page.innerText("#position"), /00:12:01/);
+    await page.click("#fit");
+    await page.click("#rangeMode");
+    await page.locator("#rail").scrollIntoViewIfNeeded();
+    const { x, y, width } = await page.locator("#rail").boundingBox();
+    await page.mouse.move(x + width * 0.5, y + 40);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.8, y + 40);
+    await page.mouse.up();
+    await page.waitForSelector("#region");
+    assert.match(await page.innerText("#rangeTotals"), /1 tương tác/);
+    assert.equal(await page.innerText(".timelineHead #rangeLabel"), "6 phút");
+    assert.ok(
+      await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+    );
+    await page.click("#archive");
+  }
+  assert.deepEqual(errors, []);
+  console.log("Data-only and audio timeline checks passed");
+} finally {
+  await browser.close();
+}

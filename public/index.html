@@ -6,6 +6,7 @@
   />
   <link rel="icon" href="data:," /><title>LiveRecorder</title
   ><link rel="stylesheet" href="/style.css" />
+
   <header>
     <div class="wrap">
       <strong
@@ -13,9 +14,10 @@
       >
       <nav>
         <button id="archive" class="on">
-          <i data-lucide="library"></i>Phiên ghi</button
-        ><button id="dash">
-          <i data-lucide="chart-no-axes-combined"></i>Phân tích
+          <i data-lucide="library"></i>Thư viện
+        </button>
+        <button id="dash">
+          <i data-lucide="panels-top-left"></i>Phòng xem
         </button>
       </nav>
       <span id="status"></span><button class="primary" id="record"></button>
@@ -24,122 +26,118 @@
   <main class="wrap">
     <div id="warning" role="alert"></div>
     <div id="library">
-      <section>
-        <h1>Đang ghi <em id="running">0</em></h1>
-        <button id="storage" class="border">
-          <i data-lucide="hard-drive"></i><span id="disk">Nơi lưu</span
+      <aside>
+        <h2>Kênh TikTok</h2>
+        <div id="users"></div>
+        <button id="storage">
+          <i data-lucide="hard-drive"></i
+          ><span>Nơi lưu<small id="disk"></small></span
           ><i data-lucide="settings-2"></i>
         </button>
-      </section>
-      <div id="channels"></div>
-      <section class="history">
-        <h1>Thư viện <em id="saved"></em></h1>
-        <div class="filters">
-          <label
-            ><i data-lucide="search"></i
-            ><input
-              type="search"
-              id="lookup"
-              placeholder="Tìm kênh…"
-              aria-label="Tìm kênh"
-          /></label>
-          <select id="kind" aria-label="Trạng thái">
-            <option value="all">Tất cả phiên</option>
-            <option value="saved">Đã lưu</option>
-            <option value="partial">Gián đoạn</option>
-            <option value="failed">Ghi thất bại</option>
-          </select>
-          <select id="order" aria-label="Sắp xếp">
-            <option value="new">Mới nhất</option>
-            <option value="old">Cũ nhất</option>
-            <option value="long">Dài nhất</option>
-          </select>
+        <button id="sample">
+          Xem dữ liệu mẫu<i data-lucide="arrow-up-right"></i>
+        </button>
+      </aside>
+      <div class="collection">
+        <section>
+          <h1 id="libraryName">Phiên live</h1>
+          <button class="segmentConfig border"></button>
+        </section>
+        <div id="overview"></div>
+        <div id="recordingNow" hidden>
+          <h2>Đang ghi <em id="running"></em></h2>
+          <div id="channels"></div>
         </div>
-      </section>
-      <section class="bulk">
-        <label><input type="checkbox" id="all" />Chọn tất cả</label
-        ><button id="remove" disabled></button>
-      </section>
-      <article id="history"></article>
-      <button id="sample">
-        Xem dữ liệu mẫu <i data-lucide="arrow-up-right"></i>
-      </button>
+        <section class="history">
+          <h2>Đã ghi <em id="saved"></em></h2>
+          <div class="filters">
+            <label
+              ><i data-lucide="search"></i
+              ><input
+                type="search"
+                id="lookup"
+                placeholder="Tìm kênh hoặc ID phòng…"
+                aria-label="Tìm kênh"
+            /></label>
+            <select id="kind" aria-label="Trạng thái">
+              <option value="all">Tất cả phiên</option>
+              <option value="joined">Đã nối</option>
+              <option value="saved">Đã lưu</option>
+              <option value="partial">Gián đoạn</option>
+              <option value="failed">Ghi thất bại</option>
+            </select>
+            <select id="order" aria-label="Sắp xếp">
+              <option value="new">Mới nhất</option>
+              <option value="old">Cũ nhất</option>
+              <option value="long">Dài nhất</option>
+            </select>
+          </div>
+        </section>
+        <section class="bulk">
+          <label><input type="checkbox" id="all" />Chọn tất cả</label>
+          <button id="remove" hidden></button>
+        </section>
+        <div id="history"></div>
+      </div>
     </div>
     <div id="panel" hidden>
+      <div id="loadingDesk" hidden role="status">
+        <h1 id="loadingChannel"></h1>
+        <div class="loadingGrid">
+          <article>Đoạn ghi</article>
+          <article>
+            <i data-lucide="loader-circle"></i>Đang mở phiên live…
+          </article>
+          <article>Lịch sử tương tác</article>
+        </div>
+        <div class="loadingRail">Timeline</div>
+      </div>
       <section class="title">
         <div>
           <button id="choose"></button>
           <div id="meta"></div>
         </div>
-        <button class="border" id="stopOne" hidden>Dừng ghi</button
-        ><button class="border" id="download">
-          <i data-lucide="download"></i>Xuất dữ liệu
+        <button class="border" id="stopOne" hidden>Dừng ghi</button>
+        <button class="border" id="download">
+          <i data-lucide="folder-open"></i>Tệp gốc
         </button>
       </section>
-      <div id="cards"></div>
-      <div class="grid">
-        <div class="left">
-          <article id="studio" hidden>
-            <section>
-              <h2>Video phiên live</h2>
-              <small id="playStatus"></small>
-            </section>
-            <button id="prepare" class="border" hidden>
-              Tạo bản phát và ảnh mỗi 30 giây
-            </button>
-            <div id="player" hidden>
-              <video id="video" controls playsinline preload="metadata"></video>
-              <div class="tools">
-                <button id="back" title="Lùi 10 giây">
-                  <i data-lucide="rotate-ccw"></i>10s
-                </button>
-                <button id="forward" title="Tiến 10 giây">
-                  10s<i data-lucide="rotate-cw"></i>
-                </button>
-                <select id="speed" aria-label="Tốc độ phát">
-                  <option value=".5">0.5×</option>
-                  <option selected value="1">1×</option>
-                  <option value="1.5">1.5×</option>
-                  <option value="2">2×</option>
-                </select>
-                <button id="edge">Về trực tiếp</button>
-                <button id="capture">
-                  <i data-lucide="camera"></i>Chụp ảnh
-                </button>
-              </div>
+      <div class="desk">
+        <article id="navigator" hidden>
+          <div class="tabs">
+            <button id="chapterTab"></button><button id="sourceTab"></button>
+          </div>
+          <div id="chapters"></div>
+          <button class="segmentConfig"></button>
+        </article>
+        <article id="studio" hidden>
+          <section>
+            <h2>Video phiên live</h2>
+            <small id="playStatus"></small>
+          </section>
+          <button id="prepare" class="border" hidden>
+            Tạo bản phát và ảnh mỗi 30 giây
+          </button>
+          <div id="player" hidden>
+            <video id="video" controls playsinline preload="metadata"></video>
+            <div class="tools">
+              <button id="back" title="Lùi 10 giây">
+                <i data-lucide="rotate-ccw"></i>10s
+              </button>
+              <button id="forward" title="Tiến 10 giây">
+                10s<i data-lucide="rotate-cw"></i>
+              </button>
+              <select id="speed" aria-label="Tốc độ phát">
+                <option value=".5">0.5×</option>
+                <option selected value="1">1×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+              </select>
+              <button id="edge">Về trực tiếp</button>
+              <button id="capture"><i data-lucide="camera"></i>Chụp ảnh</button>
             </div>
-            <div id="music" hidden>
-              <div class="tools">
-                <strong><i data-lucide="music"></i> ShazamKit</strong>
-                <button id="identify" class="border">Tìm nhạc đoạn này</button>
-                <button id="scan">Quét cả video</button>
-              </div>
-              <div id="nowMusic"></div>
-              <small>Quét cả video lấy 12 giây rồi bỏ qua 36 giây, lặp lại đến hết video. Chỉ dấu vân tay âm thanh được gửi tới Shazam.</small>
-              <div id="musicStatus" role="status"></div>
-              <div id="tracks"></div>
-            </div>
-            <section id="shotTitle">
-              <h2>Ảnh định kỳ</h2>
-              <small id="count"></small>
-            </section>
-            <div id="frames"></div>
-          </article>
-          <article>
-            <section>
-              <h2>Diễn biến phiên live</h2>
-              <select id="metric" aria-label="Chỉ số"></select>
-            </section>
-            <div id="graph"></div>
-          </article>
-          <article>
-            <section>
-              <h2>Phân bổ tương tác</h2>
-              <small id="total"></small>
-            </section>
-            <div id="distribution"></div>
-          </article>
-        </div>
+          </div>
+        </article>
         <article class="feed">
           <section>
             <h2>Lịch sử tương tác</h2>
@@ -152,12 +150,270 @@
               placeholder="Tìm người dùng, nội dung…"
               aria-label="Tìm tương tác"
           /></label>
+          <label id="limitLabel" hidden
+            ><input type="checkbox" id="limitFeed" />Chỉ hiện tương tác trong
+            đoạn đang xem</label
+          >
           <div id="events"></div>
         </article>
       </div>
+      <div id="timeline" hidden>
+        <section class="timelineHead">
+          <h2><i data-lucide="panels-top-left"></i>Timeline</h2>
+          <output id="position"></output>
+          <button
+            id="rangeMode"
+            aria-pressed="false"
+            title="Kéo để chọn vùng hoặc giữ Shift và kéo"
+          >
+            <i data-lucide="scan"></i>Chọn vùng
+          </button>
+          <div id="rangeSummary" hidden>
+            <span id="rangeHint">Kéo trên timeline để chọn vùng</span>
+            <div id="rangeTotals" hidden>
+              <span
+                ><i data-lucide="timer"></i><span id="rangeLabel"></span
+              ></span>
+              <span id="rangeEvents"></span>
+              <span
+                ><i data-lucide="message-circle"></i
+                ><span id="rangeChats"></span
+              ></span>
+              <span
+                ><i data-lucide="coins"></i><span id="rangeCoins"></span
+              ></span>
+            </div>
+            <button id="clearRange" title="Bỏ chọn" aria-label="Bỏ chọn vùng">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+          <button
+            id="musicButton"
+            aria-haspopup="dialog"
+            aria-controls="music"
+            hidden
+          >
+            <i data-lucide="audio-lines"></i>ShazamKit
+            <span id="musicCount"></span>
+          </button>
+          <div class="zoomTools">
+            <button id="zoomOut" aria-label="Thu nhỏ">
+              <i data-lucide="minus"></i>
+            </button>
+            <input
+              type="range"
+              aria-label="Thu phóng timeline"
+              min="1"
+              max="24"
+              value="1"
+              id="zoom"
+            />
+            <button id="zoomIn" aria-label="Phóng to">
+              <i data-lucide="plus"></i>
+            </button>
+            <button
+              id="fit"
+              title="Hiện toàn bộ phiên"
+              aria-label="Hiện toàn bộ phiên"
+            >
+              <i data-lucide="move-horizontal"></i><span>1×</span>
+            </button>
+          </div>
+        </section>
+        <div class="lanes">
+          <div class="laneNames">
+            <span><i data-lucide="clock-3"></i>Thời gian</span>
+            <span id="recordLaneName" data-mode="video"
+              ><i data-lucide="video"></i>Đoạn ghi</span
+            >
+            <span class="film"><i data-lucide="images"></i>Ảnh</span>
+            <span class="songs"><i data-lucide="music-2"></i>Nhạc</span>
+            <span><i data-lucide="message-circle"></i>Bình luận</span>
+            <span><i data-lucide="heart"></i>Thả tim</span>
+            <span><i data-lucide="gift"></i>Quà tặng</span>
+            <span><i data-lucide="activity"></i>Khác</span>
+          </div>
+          <div id="scroll">
+            <div
+              id="rail"
+              role="slider"
+              aria-label="Tua video"
+              tabindex="0"
+              aria-valuemin="0"
+            >
+              <div id="layers"></div>
+              <div id="region" hidden></div>
+              <div id="needle"></div>
+              <div id="guide" hidden></div>
+              <div id="hoverTime" hidden></div>
+            </div>
+          </div>
+          <div
+            id="xScroll"
+            role="scrollbar"
+            tabindex="0"
+            aria-label="Cuộn ngang timeline"
+            aria-controls="scroll"
+            aria-orientation="horizontal"
+            aria-valuemin="0"
+          >
+            <div id="xThumb"></div>
+          </div>
+        </div>
+        <div class="timelineFoot">
+          <div id="inspect"></div>
+          <small id="joinKey" hidden>Điểm nối</small>
+        </div>
+      </div>
+      <div id="cards"></div>
+      <div class="analytics">
+        <article id="trend">
+          <section class="trendHead">
+            <h2>Diễn biến phiên live</h2>
+            <div
+              id="periods"
+              role="group"
+              aria-label="Khoảng thời gian biểu đồ"
+            >
+              <button
+                data-period="range"
+                id="periodRange"
+                disabled
+                title="Kéo chọn một vùng trên timeline"
+              >
+                Vùng chọn
+              </button>
+              <button data-period="all" aria-pressed="true">Toàn live</button>
+              <button data-period="120">2 giờ trước</button>
+              <button data-period="60">1 giờ trước</button>
+              <button data-period="30">30 phút trước</button>
+            </div>
+          </section>
+          <section class="trendControls">
+            <select id="metric" aria-label="Chỉ số"></select>
+            <select id="trendStep" aria-label="Khoảng thời gian mỗi điểm">
+              <option value="0">Tự động</option>
+              <option value="1">1 phút</option>
+              <option value="5">5 phút</option>
+              <option value="10">10 phút</option>
+              <option value="15">15 phút</option>
+              <option value="30">30 phút</option>
+              <option value="60">60 phút</option>
+            </select>
+            <small id="trendClock"></small>
+          </section>
+          <div id="trendLegend"></div>
+          <div
+            id="graph"
+            tabindex="0"
+            role="group"
+            aria-label="Dùng phím trái và phải để xem từng khoảng, Enter để tua"
+          ></div>
+          <small id="trendNote"></small>
+        </article>
+        <article>
+          <section>
+            <h2>Phân bổ tương tác</h2>
+            <small id="total"></small>
+          </section>
+          <div id="distribution"></div>
+        </article>
+      </div>
+      <small id="room"></small>
     </div>
   </main>
-  <dialog>
+  <template id="recordTemplate">
+    <form id="recordForm">
+      <div class="recordFields">
+        <section>
+          <label for="accounts">Kênh TikTok</label
+          ><span id="channelCount" aria-live="polite">0 kênh</span>
+        </section>
+        <textarea
+          id="accounts"
+          required
+          autofocus
+          rows="3"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="accountHelp"
+          placeholder="@tenkenh&#10;https://tiktok.com/@abc/live"
+        ></textarea>
+        <small id="accountHelp"
+          >Nhập tên tài khoản hoặc liên kết LIVE, mỗi dòng một kênh.</small
+        >
+        <div class="recentField">
+          <i data-lucide="history"></i
+          ><select id="recent" aria-label="Thêm kênh gần đây">
+            <option value="">Thêm từ kênh gần đây</option>
+          </select>
+        </div>
+        <fieldset>
+          <legend>Nội dung ghi</legend>
+          <div class="recordModes">
+            <label
+              ><input type="radio" name="mode" value="video" checked /><i
+                data-lucide="video"
+              ></i
+              >Video</label
+            >
+            <label
+              ><input type="radio" name="mode" value="audio" /><i
+                data-lucide="headphones"
+              ></i
+              >Âm thanh</label
+            >
+            <label
+              ><input type="radio" name="mode" value="none" /><i
+                data-lucide="chart-no-axes-column"
+              ></i
+              >Chỉ dữ liệu</label
+            >
+          </div>
+          <small id="qualityHint" aria-live="polite"></small>
+          <div id="captureSettings">
+            <div>
+              <label for="quality">Chất lượng video</label>
+              <select id="quality">
+                <option value="best">Cao nhất có sẵn</option>
+                <option value="hd">Ưu tiên HD</option>
+                <option value="sd">Ưu tiên SD</option>
+                <option value="low">Thấp nhất có sẵn</option>
+              </select>
+            </div>
+            <div>
+              <label for="interval">Chụp ảnh mỗi</label>
+              <div class="seconds">
+                <input
+                  id="interval"
+                  type="number"
+                  min="0"
+                  max="3600"
+                  required
+                  value="30"
+                  aria-describedby="intervalHelp"
+                /><span>giây</span>
+              </div>
+            </div>
+            <small id="intervalHelp"
+              >Chụp từ đầu phiên. Nhập 0 để tắt chụp ảnh.</small
+            >
+          </div>
+        </fieldset>
+        <div id="err" role="alert"></div>
+      </div>
+      <footer>
+        <div class="recordDisk">
+          <i data-lucide="hard-drive"></i>
+          <div>Nơi lưu<small id="recordDisk"></small></div>
+        </div>
+        <button class="primary" type="submit">
+          <i data-lucide="circle-dot"></i><span>Bắt đầu ghi</span>
+        </button>
+      </footer>
+    </form>
+  </template>
+  <dialog aria-labelledby="heading">
     <section>
       <h2 id="heading"></h2>
       <button id="closeDialog" aria-label="Đóng">
@@ -166,6 +422,70 @@
     </section>
     <div id="body"></div>
   </dialog>
+  <dialog id="music" aria-labelledby="musicTitle">
+    <section>
+      <h2 id="musicTitle"><i data-lucide="audio-lines"></i>ShazamKit</h2>
+      <button id="closeMusic" aria-label="Đóng ShazamKit">
+        <i data-lucide="x"></i>
+      </button>
+    </section>
+    <div id="nowMusic">
+      <i data-lucide="audio-lines"></i>
+      <div>
+        <small id="sampleTime"></small>
+        <div id="currentSong"></div>
+      </div>
+      <button id="identify" class="border">
+        <i data-lucide="scan-line"></i>Tìm tại đây
+      </button>
+    </div>
+    <div class="scanOptions">
+      <label
+        >Phạm vi quét
+        <select id="scanScope">
+          <option value="all">Toàn phiên</option>
+          <option value="cursor">Từ con trỏ đến cuối</option>
+          <option value="range">Vùng đã chọn</option>
+        </select>
+      </label>
+      <label
+        >Tần suất
+        <select id="scanStep">
+          <option value="48">Nhanh · 48 giây</option>
+          <option value="24">Vừa · 24 giây</option>
+          <option value="12">Kỹ · 12 giây</option>
+        </select>
+      </label>
+    </div>
+    <small id="scanPlan"></small>
+    <div class="musicActions">
+      <button id="scan" class="primary">Bắt đầu quét</button>
+      <button id="retryMusic" class="border" hidden>Thử lại mốc lỗi</button>
+    </div>
+    <progress id="scanProgress" hidden aria-label="Tiến độ quét"></progress>
+    <div id="musicStatus" role="status"></div>
+    <small id="scanHint"
+      >Mỗi mẫu dài tối đa 12 giây. Chỉ dấu vân tay âm thanh được gửi tới
+      Shazam.</small
+    >
+    <section class="trackHead">
+      <h3>Nhạc đã nhận diện</h3>
+      <small id="songCount"></small>
+    </section>
+    <div id="tracks"></div>
+  </dialog>
+  <script>
+    // Paint the review shell even while the player and app modules are loading.
+    if (new URLSearchParams(location.search).get("live")) {
+      document.getElementById("library").hidden = true;
+      const panel = document.getElementById("panel");
+      panel.setAttribute("aria-busy", "true");
+      panel.hidden = false;
+      document.getElementById("loadingDesk").hidden = false;
+      document.getElementById("archive").classList.remove("on");
+      document.getElementById("dash").classList.add("on");
+    }
+  </script>
   <script src="/hls.js"></script>
   <script src="/icons.js"></script>
   <script type="module" src="/app.js"></script>

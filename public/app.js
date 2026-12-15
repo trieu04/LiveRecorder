@@ -1,3 +1,4 @@
+import { giftEvents, giftBins } from "./gifts.js";
 const $ = (id) => document.getElementById(id);
 const icon = (name) => '<i data-lucide="' + name + '"></i>';
 function icons() {
@@ -35,8 +36,8 @@ const clockFormat = new Intl.DateTimeFormat("vi-VN", {
   second: "2-digit",
   hourCycle: "h23",
 });
-const clockAt = (ms) => clockFormat.format(sessionStart + ms);
-const fullAt = (ms) => dayFormat.format(sessionStart + ms) + " " + clockAt(ms);
+const clockAt = (ms) => clockFormat.format(wallTime(ms));
+const fullAt = (ms) => dayFormat.format(wallTime(ms)) + " " + clockAt(ms);
 const colors = ["#7052f5", "#f34880", "#2589e9", "#ef9728", "#10ad91"];
 const kinds = {
   chat: "Bình luận",
@@ -66,7 +67,19 @@ const glyph = {
   roomPin: "pin",
   subPinEvent: "pin",
 };
-const metrics = ["Người xem", "Tổng tim", "Bình luận", "Sự kiện quà"];
+// Preserve the original four URL values. New metrics use stable event names.
+const interactionTypes = Object.keys(kinds).filter(
+  (type) => type !== "chat" && type !== "gift",
+);
+const metrics = {
+  0: "Người xem",
+  1: "Tổng tim",
+  2: kinds.chat,
+  3: "Quà tặng · Lượt và xu",
+  ...Object.fromEntries(interactionTypes.map((type) => [type, kinds[type]])),
+};
+const metricColor = (type) =>
+  type === "like" ? 1 : $("metric").selectedIndex % colors.length;
 const options = (list) =>
   Object.entries(list)
     .map(([k, v]) => '<option value="' + k + '">' + v + "</option>")
@@ -85,6 +98,7 @@ let state = { ids: [], sessions: [], active: [] },
   id,
   events = [],
   series = [],
+  trendBins = [],
   duration,
   available = [],
   shown = 80;
@@ -142,7 +156,8 @@ function sample() {
       type,
       nickname: names[i % 8],
       likes: 15 + (i % 35),
-      gift: "Hoa hồng",
+      gift: type === "gift" ? "Hoa hồng" : undefined,
+      giftId: type === "gift" ? "5655" : undefined,
       repeatCount: (i % 5) + 1,
       comment:
         type === "chat"
@@ -173,149 +188,168 @@ async function api(path, post = false) {
   if (!r.ok) throw Error(data.error || "Không tải được phiên");
   return data;
 }
-function pathOf(arr, w, h, max, offset = 0) {
-  const dx = w / Math.max(1, arr.length - 1);
-  let d = "";
-  arr.forEach((n, i) => {
-    if (n == null) return;
-    const y = h - (n / max) * h,
-      x = offset + i * dx;
-    if (arr[i - 1] == null) d += "M" + x + " " + y;
-    else
-      d +=
-        " C" +
-        (x - dx / 2) +
-        " " +
-        (h - (arr[i - 1] / max) * h) +
-        " " +
-        (x - dx / 2) +
-        " " +
-        y +
-        " " +
-        x +
-        " " +
-        y;
-  });
-  return d;
-}
-function curve(a, w, h, max, i, key, offset = 0) {
-  const c = colors[i],
-    d = pathOf(a, w, h, max, offset);
-  return (
-    '<defs><linearGradient id="' +
-    key +
-    '" x2="0" y2="1"><stop stop-color="' +
-    c +
-    '" stop-opacity=".24"/><stop offset="1" stop-color="' +
-    c +
-    '" stop-opacity=".01"/></linearGradient></defs>' +
-    (a.every((v) => v != null)
-      ? '<path d="' +
-        d +
-        " L" +
-        (w + offset) +
-        " " +
-        h +
-        " H" +
-        offset +
-        ' Z" fill="url(#' +
-        key +
-        ')"/>'
-      : "") +
-    '<path d="' +
-    d +
-    '" stroke="' +
-    c +
-    '" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-  );
+function curve(a, w, h, max, i, key, points, dashed = false) {
+  const color = colors[i];
+  const x = (j) => points?.[j] ?? (j * w) / Math.max(1, a.length - 1);
+  const y = (j) => h - (a[j] * h) / max;
+  let stroke = "",
+    area = "",
+    start = 0;
+  for (let j = 0; j < a.length; j++) {
+    if (a[j] == null) continue;
+    if (a[j - 1] == null) start = j;
+    const mid = j ? (x(j - 1) + x(j)) / 2 : 0;
+    const segment =
+      j === start
+        ? `M${x(j)} ${y(j)}`
+        : `C${mid} ${y(j - 1)} ${mid} ${y(j)} ${x(j)} ${y(j)}`;
+    stroke += segment;
+    area += segment;
+    if (a[j + 1] == null) {
+      area += `V${h}H${x(start)}Z`;
+      if (start === j) stroke += "h0.01";
+    }
+  }
+  return `<defs><linearGradient id="${key}" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".2"/><stop offset="1" stop-color="${color}" stop-opacity=".01"/></linearGradient></defs>
+ <path d="${area}" fill="url(#${key})"/>
+ <path d="${stroke}" stroke="${color}" stroke-width="2.6" ${dashed ? 'stroke-dasharray="6 5"' : ""} fill="none" stroke-linecap="round"/>`;
 }
 function chart() {
   const box = $("graph"),
-    i = +$("metric").value,
-    a = series[i];
-  if (!a || !box.clientWidth) return;
-  box.onpointermove = box.onpointerleave = null;
-  if (!a.some((v) => v != null)) {
+    i = $("metric").value,
+    bins = trendBins;
+  if (!bins.length || !box.clientWidth) return;
+  const gifts = i === "3";
+  const lines = (gifts ? [3, "coins"] : [i]).map((index, k) => {
+    const values = series[index],
+      color = gifts ? [0, 3][k] : metricColor(i);
+    const peak = Math.max(1, ...values);
+    const unit = 10 ** Math.max(0, Math.floor(Math.log10(peak / 4)));
+    return { values, color, max: 4 * unit * Math.ceil(peak / (4 * unit)) };
+  });
+  box.onpointermove =
+    box.onpointerleave =
+    box.onfocus =
+    box.onblur =
+    box.onkeydown =
+    box.onclick =
+      null;
+  if (!lines[0].values.some((n) => n != null)) {
     box.textContent = "Chưa có dữ liệu";
     return;
   }
-  const w = box.clientWidth - 65,
-    h = box.clientHeight - 34;
-  const peak = Math.max(...a, 1),
-    step = 10 ** Math.max(0, Math.floor(Math.log10(peak)) - 1);
-  const max = Math.ceil(peak / (4 * step)) * 4 * step;
+  const margin = Math.max(35, ...lines.map((l) => fmt(l.max).length * 8 + 10));
+  const w = Math.max(1, box.clientWidth - margin * 2),
+    h = box.clientHeight - 36;
+  const x = (ms) => margin + (w * ms) / (statsSpan || 1);
+  const points = bins.map((b) => x((b.start + b.end) / 2));
   let svg = "";
   for (let j = 0; j <= 4; j++) {
-    const y = (h * j) / 4;
-    svg +=
-      '<text x="0" y="' +
-      (y + 4) +
-      '">' +
-      fmt((max * (4 - j)) / 4) +
-      '</text><path d="M47 ' +
-      y +
-      "h" +
-      w +
-      '" stroke="#dedfeb" stroke-dasharray="4 4"/>';
+    const y = (j * h) / 4;
+    svg += `<path d="M${margin} ${y}h${w}" stroke="#dedfeb" stroke-dasharray="4 4"/>`;
+    lines.forEach(({ max, color }, k) => {
+      svg += `<text text-anchor="${k ? "start" : "end"}" x="${k ? margin + w + 8 : margin - 8}" y="${y + 4}" fill="${gifts ? colors[color] : "#656d83"}">${fmt((max * (4 - j)) / 4)}</text>`;
+    });
   }
   const ticks = Math.max(
     1,
-    Math.min(6, Math.floor(w / 75), Math.floor(duration / 1000)),
+    Math.min(6, Math.floor(w / 76), Math.floor(statsSpan / 1000)),
   );
-  for (let j = 0; j <= ticks; j++)
-    svg +=
-      '<text text-anchor="middle" x="' +
-      (47 + (w * j) / ticks) +
-      '" y="' +
-      (h + 26) +
-      '">' +
-      clockAt((duration * j) / ticks) +
-      "</text>";
-  box.innerHTML =
-    '<svg role="img" aria-label="' +
-    metrics[i] +
-    ", cao nhất " +
-    fmt(peak) +
-    '" font-size="12" fill="#747b90">' +
-    svg +
-    curve(a, w, h, max, i, "fill", 47) +
-    '<g id="marker"></g></svg><output hidden></output>';
-  const tip = box.querySelector("output");
-  box.onpointermove = (e) => {
-    const j = Math.round(
+  for (let j = 0; j <= ticks; j++) {
+    svg += `<text text-anchor="middle" x="${margin + (w * j) / ticks}" y="${h + 26}">${axisClock(statsStart + (statsSpan * j) / ticks)}</text>`;
+  }
+  lines.forEach(({ values, color, max }, k) => {
+    const single = bins.length === 1;
+    svg += curve(
+      single ? [values[0], values[0]] : values,
+      w,
+      h,
+      max,
+      color,
+      "trendFill" + k,
+      single ? [margin, margin + w] : points,
+      k === 1,
+    );
+  });
+  box.innerHTML = `<svg role="img" aria-label="${$("metric").selectedOptions[0].textContent}" font-size="12" fill="#656d83">${svg}<g id="marker"></g></svg><output hidden></output>`;
+  const tip = box.querySelector("output"),
+    marker = $("marker");
+  let index = 0;
+  function highlight(j) {
+    index = j;
+    const b = bins[j],
+      cx = points[j];
+    marker.innerHTML =
+      `<path d="M${cx} 0v${h}" stroke="#888aa2" stroke-dasharray="4 4"/>` +
+      lines
+        .map(({ values, color, max }, k) =>
+          values[j] == null
+            ? ""
+            : `<circle cx="${cx}" cy="${h - (values[j] * h) / max}" r="${k ? 3 : 5.5}" fill="${colors[color]}" stroke="white" stroke-width="1.5"/>`,
+        )
+        .join("");
+    const details =
+      series[i][j] == null
+        ? "Chưa có dữ liệu"
+        : gifts
+          ? `${fmt(b.count)} lượt · ${fmt(b.units)} món · ${coinText(b.coins, b.unknown)}`
+          : $("metric").selectedOptions[0].textContent +
+            " · " +
+            fmt(series[i][j]);
+    tip.textContent =
+      axisClock(statsStart + b.start) +
+      " – " +
+      axisClock(statsStart + b.end) +
+      "\n" +
+      details;
+    tip.hidden = false;
+    tip.style.left =
+      Math.max(0, Math.min(cx + 8, box.clientWidth - tip.offsetWidth)) + "px";
+  }
+  function jump(j) {
+    highlight(j);
+    if (!timelineMedia) return;
+    const b = bins[j],
+      target = mediaTime(statsStart + ((gifts ? b.first : null) ?? b.start));
+    if (target === null) return;
+    seek(Math.max(0, target / 1000));
+    revealTimelineTarget();
+  }
+  const atPointer = (e) =>
+    Math.min(
+      bins.length - 1,
       Math.max(
         0,
-        Math.min(1, (e.clientX - box.getBoundingClientRect().left - 47) / w),
-      ) *
-        (a.length - 1),
+        Math.floor(
+          ((e.clientX - box.getBoundingClientRect().left - margin) *
+            statsSpan) /
+            w /
+            (bins[0].end || 1),
+        ),
+      ),
     );
-    const x = 47 + (w * j) / (a.length - 1);
-    $("marker").innerHTML =
-      '<path d="M' +
-      x +
-      " 0v" +
-      h +
-      '" stroke="#b4aecb" stroke-dasharray="4"/>' +
-      (a[j] == null
-        ? ""
-        : '<circle cx="' +
-          x +
-          '" cy="' +
-          (h - (a[j] * h) / max) +
-          '" r="5" fill="' +
-          colors[i] +
-          '" stroke="white" stroke-width="2"/>');
-    tip.hidden = false;
-    tip.textContent =
-      fullAt((duration * j) / (a.length - 1)) + " · " + fmt(a[j]);
-    tip.style.left = Math.min(x + 6, box.clientWidth - tip.offsetWidth) + "px";
+  box.onpointermove = (e) => highlight(atPointer(e));
+  box.onclick = (e) => jump(atPointer(e));
+  box.onfocus = () => highlight(index);
+  box.onkeydown = (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === "Enter") jump(index);
+    else
+      highlight(
+        Math.max(
+          0,
+          Math.min(bins.length - 1, index + (e.key === "ArrowRight" ? 1 : -1)),
+        ),
+      );
   };
-  box.onpointerleave = () => {
+  box.onblur = box.onpointerleave = () => {
     tip.hidden = true;
-    $("marker").innerHTML = "";
+    marker.innerHTML = "";
   };
 }
-$("metric").onchange = chart;
+$("metric").onchange = showMetric;
+$("trendStep").onchange = () => updateTrend();
 new ResizeObserver(chart).observe($("graph"));
 function eventTime(e) {
   const at = Date.parse(e.at);
@@ -343,19 +377,36 @@ function userKey(e) {
 const avatars = new Map();
 function avatar(e, color) {
   const name = e.nickname || e.username || "Ẩn danh";
-  const initials = name.trim().split(/\s+/).slice(0, 2)
-    .map((word) => Array.from(word)[0]).join("").toUpperCase();
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0])
+    .join("")
+    .toUpperCase();
   const url = avatars.get(userKey(e)) || e.profile?.avatarUrl;
-  const image = typeof url === "string" && /^https:\/\//i.test(url)
-    ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' +
-      esc(url).replaceAll('"', "&quot;") + '">'
-    : "";
-  return '<span class="avatar" aria-hidden="true" style="--c:' + color +
-    '">' + esc(initials) + image + "</span>";
+  const image =
+    typeof url === "string" && /^https:\/\//i.test(url)
+      ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' +
+        esc(url).replaceAll('"', "&quot;") +
+        '">'
+      : "";
+  return (
+    '<span class="avatar" aria-hidden="true" style="--c:' +
+    color +
+    '">' +
+    esc(initials) +
+    image +
+    "</span>"
+  );
 }
-document.addEventListener("error", (event) => {
-  if (event.target.matches?.(".avatar img")) event.target.remove();
-}, true);
+document.addEventListener(
+  "error",
+  (event) => {
+    if (event.target.matches?.(".avatar img")) event.target.remove();
+  },
+  true,
+);
 
 function showPerson(e) {
   const key = userKey(e);
@@ -439,21 +490,25 @@ function showPerson(e) {
       "</span><time>" +
       eventTime(row) +
       "</time>";
-    item.disabled = playingId !== id;
+    item.disabled = !timelineMedia;
     item.onclick = () => {
       modal.close();
       seek((row.ms - origin) / 1000);
-      video.scrollIntoView({ block: "nearest" });
+      revealTimelineTarget();
     };
     list.append(item);
   }
 }
 
+let feedIndex = -1;
 function feed() {
+  feedIndex = chapterIndex(cursorSeconds() * 1000);
+  const limited = timelineMedia && $("limitFeed").checked;
   const q = $("search").value.trim().toLowerCase(),
     f = $("filter").value;
   const filtered = events.filter(
     (e) =>
+      (!limited || chapterIndex(e.ms - origin) === feedIndex) &&
       (!f || e.type === f) &&
       [
         e.username,
@@ -484,7 +539,13 @@ function feed() {
               e.likes == null
                 ? "Đã thả tim"
                 : "Đã thả " + fmt(e.likes) + " tim",
-            gift: "Đã tặng " + (e.gift || "quà") + " × " + (e.repeatCount || 1),
+            gift:
+              "Đã tặng " +
+              (e.gift || "quà") +
+              " × " +
+              (e.repeatCount || 1) +
+              " · " +
+              coinText(e.coins, e.coins == null),
             follow: "Đã theo dõi",
             share: "Đã chia sẻ live",
             member: "Đã vào phòng",
@@ -504,10 +565,10 @@ function feed() {
           icon(glyph[e.type]) +
           esc(text) +
           "</div></div>" +
-          (playingId === id
+          (timelineMedia
             ? '<button class="stamp" data-ms="' +
               e.ms +
-              '" title="Tua video">' +
+              '" title="Đến mốc trên timeline">' +
               eventTime(e) +
               "</button>"
             : "<time>" + eventTime(e) + "</time>") +
@@ -526,16 +587,196 @@ function feed() {
   }
   icons();
 }
-$("search").oninput = $("filter").onchange = () => {
-  shown = 80;
-  $("events").scrollTop = 0;
-  feed();
+$("limitFeed").onchange =
+  $("search").oninput =
+  $("filter").onchange =
+    () => {
+      shown = 80;
+      $("events").scrollTop = 0;
+      feed();
+    };
+let giftSummary;
+const coinText = (n, missing) =>
+  missing && !n ? "Chưa rõ giá" : (missing ? "≥ " : "") + fmt(n) + " xu";
+let period = "all",
+  trendRows = [];
+function statsFor(
+  rows,
+  start,
+  end,
+  windowed,
+  step = Math.max(60000, Math.ceil((end - start) / 180)),
+) {
+  const span = end - start;
+  const bins = Math.max(1, Math.ceil(span / step));
+  const values = {
+      0: [],
+      1: [],
+      2: [],
+      3: [],
+      ...Object.fromEntries(interactionTypes.map((type) => [type, []])),
+    },
+    gifts = [];
+  let ptr = 0,
+    viewers = null,
+    hearts = windowed ? 0 : null,
+    coins = 0,
+    unknown = 0,
+    units = 0;
+  for (let j = 0; j < bins; j++) {
+    const counts = Object.create(null);
+    let peakViewers = null,
+      chats = 0,
+      sends = 0;
+    const until = Math.min(end, start + step * (j + 1));
+    while (ptr < rows.length) {
+      const at = axisTime(rows[ptr].ms - origin);
+      if (at > until || (at === until && j < bins - 1)) break;
+      const e = rows[ptr++];
+      if (e.viewers !== undefined) viewers = e.viewers;
+      if (e.viewers != null)
+        peakViewers = Math.max(peakViewers ?? 0, e.viewers);
+      if (windowed) {
+        if (e.type === "like") hearts += e.likes ?? 1;
+      } else if (e.hearts !== undefined) hearts = e.hearts;
+      if (e.type === "chat") chats++;
+      else if (e.type !== "gift" && Object.hasOwn(kinds, e.type))
+        counts[e.type] =
+          (counts[e.type] ?? 0) + (e.type === "like" ? (e.likes ?? 1) : 1);
+      if (e.type === "gift") {
+        sends++;
+        gifts.push({ ...e, ms: at - start });
+        units += e.repeatCount;
+        if (e.coins == null) unknown += e.repeatCount;
+        else coins += e.coins;
+      }
+    }
+    for (const type of interactionTypes) values[type].push(counts[type] ?? 0);
+    [peakViewers, hearts, chats, sends].forEach((n, i) => values[i].push(n));
+  }
+  return {
+    values,
+    viewers,
+    hearts,
+    giftSummary: { gifts, units, coins, unknown },
+  };
+}
+function rowsInRange(rows, start, end, includeEnd = false) {
+  return rows.filter((row) => {
+    const at = axisTime(row.ms - origin);
+    return at >= start && (includeEnd ? at <= end : at < end);
+  });
+}
+function changePeriod(next) {
+  period =
+    next === "range" && statsRange
+      ? next
+      : ["30", "60", "120"].includes(next)
+        ? next
+        : "all";
+  updateTrend();
+  saveRoute();
+}
+function updateTrend() {
+  const end = axisTime(duration - origin);
+  const selected = period === "range" && statsRange;
+  statsStart = selected
+    ? statsRange[0]
+    : period === "all"
+      ? -origin
+      : Math.max(-origin, end - Number(period) * 60000);
+  const stop = selected ? statsRange[1] : end;
+  statsSpan = Math.max(0, stop - statsStart);
+  const windowed = period !== "all";
+  const auto =
+    [1, 2, 5, 10, 15, 30, 60, 120].find((m) => statsSpan <= 90 * m * 60000) ??
+    120;
+  $("trendStep").options[0].textContent = "Tự động · " + auto + " phút";
+  const step = (+$("trendStep").value || auto) * 60000;
+  const summary = statsFor(
+    windowed ? rowsInRange(trendRows, statsStart, stop, !selected) : trendRows,
+    statsStart,
+    stop,
+    windowed,
+    step,
+  );
+  series = summary.values;
+  giftSummary = summary.giftSummary;
+  trendBins = giftBins(giftSummary.gifts, statsSpan, step);
+  series.coins = trendBins.map((b) => (b.unknown && !b.coins ? null : b.coins));
+  trendBins.forEach((bin, j) => {
+    if (
+      gaps.some(
+        (g) =>
+          statsStart + bin.start >= g.start && statsStart + bin.end <= g.end,
+      )
+    )
+      for (const line of Object.values(series)) line[j] = null;
+  });
+  $("periodRange").disabled = !statsRange;
+  for (const b of $("periods").children)
+    b.setAttribute("aria-pressed", String(b.dataset.period === period));
+  $("trendClock").textContent =
+    axisClock(statsStart) + " – " + axisClock(stop) + " (UTC+7)";
+  $("metric").options[1].textContent = windowed
+    ? "Tim trong khoảng"
+    : "Tổng tim";
+  showMetric();
+}
+function showMetric() {
+  const i = $("metric").value;
+  if (!series[i]) return;
+  const { gifts, units, coins, unknown } = giftSummary;
+  const key = (color, label, id = "") =>
+    `<span ${id ? 'id="' + id + '"' : ""} style="--series:${colors[color]}">${label}</span>`;
+  const a = series[i];
+  const total = a.reduce((sum, n) => sum + n, 0);
+  const label =
+    i === "0"
+      ? "Đỉnh người xem · " +
+        fmt(a.some((n) => n != null) ? Math.max(...a) : null)
+      : i === "1"
+        ? $("metric").selectedOptions[0].textContent +
+          " · " +
+          fmt(a.findLast((n) => n != null))
+        : metrics[i] + " · " + fmt(total);
+  $("trendLegend").innerHTML =
+    i === "3"
+      ? key(0, fmt(gifts.length) + " lượt tặng", "giftCount") +
+        key(3, coinText(coins, unknown), "giftCoins") +
+        `<div id="giftUnits">${fmt(units)} món</div>`
+      : key(metricColor(i), label);
+  $("trendNote").textContent =
+    {
+      0: "Mỗi điểm là số người xem cao nhất trong khoảng.",
+      3: unknown
+        ? fmt(unknown) + " món chưa xác định giá, chưa cộng vào tổng xu."
+        : "Trục trái hiển thị lượt tặng, trục phải hiển thị số xu. Mỗi combo tính một lượt.",
+      like: "Mỗi điểm là số tim được thả trong khoảng.",
+      member:
+        "Mỗi lần vào phòng được tính một lượt, kể cả khi cùng một người quay lại.",
+    }[i] ?? "";
+  chart();
+}
+$("periods").onclick = (e) => {
+  const button = e.target.closest("[data-period]");
+  if (button && !button.disabled) changePeriod(button.dataset.period);
 };
+
 function render(rows) {
+  allRows = rows;
+  const full = giftEvents(rows);
+  rows = full.events;
+  allEvents = rows.filter((e) => Object.hasOwn(kinds, e.type));
+  if (timelineMedia) indexInteractions();
   const legacyZero = rows.some((e) => e.type === "connected" && e.hearts === 0);
   if (legacyZero) for (const e of rows) if (e.hearts === 0) e.hearts = null;
   duration = rows.at(-1)?.ms || 0;
-  const date = new Date(sessionStart);
+  if (timelineMedia?.journal) {
+    duration = Math.max(duration, currentLive(id)?.ms || 0);
+    journalSeconds = Math.min(journalSeconds, duration / 1000);
+  }
+  const date = new Date(wallTime(0));
   $("choose").innerHTML =
     "@" +
     esc(name(id)) +
@@ -546,8 +787,9 @@ function render(rows) {
       : state.active.includes(id)
         ? "Đang ghi"
         : available.includes("video.mkv")
-          ? "Đã lưu"
-          : labels[state.sessions.find((s) => s.id === id)?.status] ?? "Chưa có video") +
+          ? (labels[currentLive(id)?.status] ?? "Đã lưu")
+          : (labels[state.sessions.find((s) => s.id === id)?.status] ??
+            "Chưa có video")) +
     "</em>";
   $("meta").innerHTML =
     icon("calendar-days") +
@@ -563,7 +805,12 @@ function render(rows) {
     "</span>" +
     icon("timer") +
     time(duration);
+  trendRows = rows;
+  const [start, stop] = statsRange ?? [-origin, axisTime(duration - origin)];
+  if (statsRange) rows = rowsInRange(rows, start, stop);
   events = rows.filter((e) => Object.hasOwn(kinds, e.type)).reverse();
+  const current = statsFor(rows, start, stop, !!statsRange);
+  const { viewers: v, hearts: t } = current;
   const counts = {};
   avatars.clear();
   for (const e of events) {
@@ -572,24 +819,7 @@ function render(rows) {
     if (key && e.profile?.avatarUrl && !avatars.has(key))
       avatars.set(key, e.profile.avatarUrl);
   }
-  const bins = Math.max(1, Math.min(180, Math.ceil(duration / 60000)));
-  series = [[], [], [], []];
-  let ptr = 0,
-    v = null,
-    t = null;
-  for (let j = 0; j <= bins; j++) {
-    let chats = 0,
-      gifts = 0;
-    while (ptr < rows.length && rows[ptr].ms <= (duration * j) / bins) {
-      const e = rows[ptr++];
-      if (e.viewers !== undefined) v = e.viewers;
-      if (e.hearts !== undefined) t = e.hearts;
-      if (e.type === "chat") chats++;
-      if (e.type === "gift") gifts++;
-    }
-    [v, t, chats, gifts].forEach((n, i) => series[i].push(n));
-  }
-  if (state.active.includes(id))
+  if (!statsRange && state.active.includes(id))
     $("meta").innerHTML += icon("users") + fmt(v) + " đang xem";
   if (t === null && id !== demo && rows.some((e) => e.type === "connected")) {
     const note = document.createElement("small");
@@ -605,14 +835,19 @@ function render(rows) {
   );
   $("cards").innerHTML = [peak, t, counts.chat || 0, counts.gift || 0]
     .map((n, i) => {
-      const a = series[i].slice(-18);
+      const a = current.values[i].slice(-18);
       return (
         '<article style="--c:' +
         colors[i] +
         '"><div class="line"><span class="icon">' +
         icon(["users", "heart", "message-circle", "gift"][i]) +
         "</span>" +
-        ["Đỉnh người xem", "Tổng lượt tim", "Bình luận", "Sự kiện quà"][i] +
+        [
+          "Đỉnh người xem",
+          statsRange ? "Tim trong vùng" : "Tổng lượt tim",
+          "Bình luận",
+          "Lượt tặng quà",
+        ][i] +
         '</div><div class="value">' +
         fmt(n) +
         '</div><svg class="spark" viewBox="0 0 118 44" preserveAspectRatio="none">' +
@@ -653,7 +888,7 @@ function render(rows) {
       )
       .join("") +
     "</div>";
-  chart();
+  updateTrend();
   feed();
 }
 function list(el) {
@@ -677,21 +912,125 @@ function list(el) {
     el.append(b);
   }
 }
+let parts = [],
+  sourceFiles = [],
+  playingSources = "";
+const loadedParts = new Map();
+const currentLive = (k) => state.sessions.find((s) => s.id === k);
+const sourcesOf = (s) => s?.sources ?? (s ? [s] : []);
+const partAt = (ms) => parts.findLast((p) => p.offset <= ms) ?? parts[0];
+function wallTime(ms) {
+  const part = partAt(ms);
+  return part ? part.start + ms - part.offset : sessionStart + ms;
+}
+async function readLive(k) {
+  const live = currentLive(k);
+  // Keep the previous material playable while the next HLS playlist starts.
+  const sources = sourcesOf(live).filter(
+    (s) =>
+      !live.sources ||
+      live.sources.length === 1 ||
+      s.id !== live.activeId ||
+      s.playMs,
+  );
+  if (!sources.length) throw Error("Phiên không còn trên ổ lưu");
+  const data = await Promise.all(
+    sources.map(async (s) => {
+      const key = [s.disk, s.id, s.playMs, s.size].join("/");
+      let item = loadedParts.get(key);
+      if (!item) item = await api("/data?id=" + s.id);
+      if (
+        sources.length > 1 &&
+        s.id !== live.activeId &&
+        item.media.ready &&
+        !item.media.busy
+      )
+        loadedParts.set(key, item);
+      return item;
+    }),
+  );
+  if (data.length === 1)
+    return { ...data[0], files: [{ id: k, available: data[0].available }] };
+  const rows = [],
+    frames = [],
+    segments = [],
+    files = [];
+  let offset = 0;
+  for (const [i, item] of data.entries()) {
+    const s = sources[i],
+      m = item.media;
+    const start = item.rows.find((r) => r.type === "videoStart");
+    const lead = start?.ms || 0;
+    const length = s.playMs || Math.max(0, s.ms - lead);
+    segments.push({
+      id: s.id,
+      offset,
+      length,
+      start: Date.parse(start?.at) || s.started + lead,
+      ready: m.ready,
+      interval: m.interval,
+      tracks: m.music?.tracks ?? {},
+    });
+    files.push({ id: s.id, available: item.available });
+    for (const r of item.rows) {
+      const ms = offset + Math.max(0, Math.min(length - 1, r.ms - lead));
+      rows.push({ ...r, ms });
+    }
+    for (const f of m.frames) {
+      const local = parseInt(f.slice(6), 10) * m.interval * 1000;
+      if (local < length)
+        frames.push({ file: f, ms: offset + local, id: s.id });
+    }
+    offset += length;
+  }
+  rows.push({ type: "end", ms: offset });
+  const ready = segments.every((p) => p.ready && p.length);
+  return {
+    rows,
+    parts: segments,
+    files,
+    available: files[0].available,
+    media: {
+      ready,
+      frames,
+      interval: frames.length ? 1 : 0,
+      busy: data.some((d) => d.media.busy),
+      failed: data.some((d) => d.media.failed),
+      music: live.activeId
+        ? null
+        : {
+            seconds: 12,
+            source: data
+              .map((d, i) =>
+                [sources[i].id, segments[i].length, d.media.music?.source].join(
+                  "/",
+                ),
+              )
+              .join("|"),
+          },
+    },
+  };
+}
+
 let revision = 0;
 async function load(k) {
   const r = ++revision;
   const result =
-    k === demo
-      ? { rows: sampleRows, available: [] }
-      : await api("/data?id=" + k);
+    k === demo ? { rows: sampleRows, available: [] } : await readLive(k);
   if (r !== revision) return;
   id = k;
+  parts = result.parts ?? [];
+  buildAxis();
+  buildClips(currentLive(id)?.ms || 0);
+  sourceFiles = result.files ?? [];
   $("stopOne").hidden = !state.active.includes(id);
   available = result.available;
   const first = result.rows.find((r) => r.at);
   sessionStart = first ? Date.parse(first.at) - first.ms : Date.now();
   updateMedia(result.media, result.rows);
+  setupTimeline(result.media);
   render(result.rows);
+  drawTimeline();
 }
 $("choose").onclick = () => {
   openBox("Chọn phiên ghi", "");
@@ -712,18 +1051,30 @@ $("download").onclick = () => {
     });
   } else
     openBox(
-      "Xuất dữ liệu",
-      available
+      "Tệp gốc",
+      sourceFiles
         .map(
-          (f) =>
-            '<a href="/download?id=' +
-            id +
-            "&file=" +
-            f +
-            '">' +
-            f +
-            icon("download") +
-            "</a>",
+          (part, i) =>
+            (sourceFiles.length > 1
+              ? "<h3>Lần ghi " +
+                (i + 1) +
+                " · " +
+                fullAt(parts[i].offset) +
+                "</h3>"
+              : "") +
+            part.available
+              .map(
+                (f) =>
+                  '<a href="/download?id=' +
+                  part.id +
+                  "&file=" +
+                  f +
+                  '">' +
+                  f +
+                  icon("download") +
+                  "</a>",
+              )
+              .join(""),
         )
         .join("") || "Chưa có tệp",
     );
@@ -757,8 +1108,20 @@ const badge = (s) =>
 const thumb = (s) =>
   '<div class="preview">' +
   (s.thumb
-    ? '<img loading="lazy" alt="" src="/media/' + s.id + "/" + s.thumb + '">'
-    : icon(s.quality === "audio" ? "headphones" : s.quality === "none" ? "file-text" : s.size ? "video" : "video-off")) +
+    ? '<img loading="lazy" alt="" src="/media/' +
+      (s.thumbId || s.id) +
+      "/" +
+      s.thumb +
+      '">'
+    : icon(
+        s.quality === "audio"
+          ? "headphones"
+          : s.quality === "none"
+            ? "file-text"
+            : s.size
+              ? "video"
+              : "video-off",
+      )) +
   "</div>";
 const selected = new Set();
 function selection() {
@@ -767,6 +1130,7 @@ function selection() {
   $("all").checked = boxes.length > 0 && boxes.every((el) => el.checked);
   $("all").indeterminate = !$("all").checked && boxes.some((el) => el.checked);
   $("all").disabled = !boxes.length;
+  $("remove").hidden = !selected.size;
   $("remove").disabled = !selected.size;
   $("remove").innerHTML =
     icon("trash-2") + "Xóa đã chọn (" + selected.size + ")";
@@ -791,10 +1155,13 @@ function removeSessions(keys) {
     (s) => keys.includes(s.id) && !state.active.includes(s.id),
   );
   if (!items.length) return;
+  const recordings = items.flatMap(sourcesOf);
   openBox(
     "Xóa " + items.length + " phiên ghi?",
-    '<p>Thao tác này xóa vĩnh viễn video, ảnh, nhật ký và báo cáo của các phiên sau.</p><div class="eraseList">' +
-      items
+    "<p>Xóa vĩnh viễn cả " +
+      recordings.length +
+      ' bản ghi gốc, ảnh, nhật ký và báo cáo sau.</p><div class="eraseList">' +
+      recordings
         .map(
           (s) =>
             "<p>@" +
@@ -815,7 +1182,7 @@ function removeSessions(keys) {
   $("erase").onclick = async () => {
     $("erase").disabled = true;
     const errors = [];
-    for (const s of items) {
+    for (const s of recordings) {
       try {
         const r = await fetch(
           "/delete?id=" + s.id + "&disk=" + encodeURIComponent(s.disk),
@@ -831,6 +1198,7 @@ function removeSessions(keys) {
         errors.push("@" + name(s.id) + " — " + e.message);
       }
     }
+    loadedParts.clear();
     if (errors.length) openBox("Chưa xóa được phiên", esc(errors.join("\n")));
     else modal.close();
     await refresh();
@@ -907,7 +1275,7 @@ function syncRows(container, items, html, update) {
 function updatePreview(el, s) {
   if (!s.thumb) return;
   const preview = el.querySelector(".preview");
-  const src = "/media/" + s.id + "/" + s.thumb;
+  const src = "/media/" + (s.thumbId || s.id) + "/" + s.thumb;
   if (
     preview.firstElementChild?.getAttribute("src") === src ||
     preview.dataset.pending === src
@@ -931,8 +1299,6 @@ function updatePreview(el, s) {
 }
 
 function channelHTML(s) {
-  if (s.id === "add")
-    return `<button id="addChannel">${icon("circle-plus")}<span></span><small>Nhập một hoặc nhiều kênh TikTok LIVE</small></button>`;
   return `<article class="channel">
     <button data-open="${s.id}" class="screen">${thumb(s)}${badge(s)}<time>${time(s.ms)}</time></button>
     <section><button data-open="${s.id}">@${name(s.id)}</button>
@@ -941,7 +1307,6 @@ function channelHTML(s) {
     </article>`;
 }
 function updateChannel(el, s) {
-  if (s.id === "add") return;
   updatePreview(el, s);
   const status = el.querySelector("em");
   if (status.className !== s.status) {
@@ -953,74 +1318,135 @@ function updateChannel(el, s) {
   const [viewers, hearts] = el.querySelectorAll(".facts span");
   setText(viewers, fmt(s.viewers));
   setText(hearts, fmt(s.hearts));
-  setText(el.querySelector("small"), s.quality === "none" ? "Chỉ dữ liệu" : bytes(s.size));
+  setText(
+    el.querySelector("small"),
+    s.quality === "none" ? "Chỉ dữ liệu" : bytes(s.size),
+  );
 }
+let channelFilter = "";
+let segmentMinutes = Number(localStorage.getItem("liveMinutes"));
+if (
+  !Number.isInteger(segmentMinutes) ||
+  segmentMinutes < 1 ||
+  segmentMinutes > 999
+)
+  segmentMinutes = 10;
+const chapterMs = () => segmentMinutes * 60000;
 function historyHTML(s) {
-  if (s.id === "empty") return "<p>Không có phiên phù hợp.</p>";
-  if (s.id === "heading")
-    return `<div class="entry headings"><span>Kênh / Thời gian</span><span>Trạng thái</span><span>Thời lượng</span><span>Đỉnh người xem</span><span>Dung lượng</span><span></span></div>`;
-  return `
-    <div class="entry"><div class="pick"><input type="checkbox" data-pick="${s.id}" aria-label="Chọn @${name(s.id)} ${stamp(s)}"><button class="identity" data-open="${s.id}">${thumb(s)}<span>@${name(s.id)}<small>${stamp(s)} · ${esc(s.disk || "Trên máy")}</small></span></button></div>
-    ${badge(s)}<time>${time(s.ms)}</time><span class="peak">${icon("users")} <span>${fmt(s.viewers)}</span></span><small class="size">${s.size ? bytes(s.size) : "—"}</small>
-    <div class="actions"><button class="replay" data-open="${s.id}">${icon(s.size && s.quality !== "audio" ? "circle-play" : "file-text")}${s.size && s.quality !== "audio" ? "Xem lại" : "Nhật ký"}</button><button class="trash" data-remove="${s.id}" aria-label="Xóa @${name(s.id)}" title="Xóa phiên">${icon("trash-2")}</button></div></div>`;
+  const recordings = sourcesOf(s);
+  const count = recordings.reduce(
+    (n, p) => n + Math.ceil((p.playMs || p.ms) / chapterMs()),
+    0,
+  );
+  const joined = recordings.length > 1;
+  const title =
+    s.video || (s.size && s.quality !== "audio") ? "Xem lại" : "Nhật ký";
+  return `<article class="session">
+    <div class="cover"><button data-open="${s.id}" aria-label="${title} @${name(s.id)}">${thumb(s)}<time>${time(s.ms)}</time></button>
+    <input type="checkbox" data-pick="${s.id}" aria-label="Chọn @${name(s.id)} ${stamp(s)}"></div>
+    <div class="summary">
+      <div class="headline"><button data-open="${s.id}">@${name(s.id)}</button>${badge(s)}
+      ${joined ? '<em class="joined">' + icon("link-2") + "Đã nối " + recordings.length + " lần ghi</em>" : ""}</div>
+      <small>${stamp(s)} ${s.roomId ? " · Phòng " + esc(s.roomId) : ""}</small>
+      <div class="numbers">${icon("layers-3")}${s.size && s.quality !== "audio" ? count + " đoạn" : s.quality === "audio" ? "Âm thanh" : "Nhật ký"} <span>${icon("users")}Đỉnh ${fmt(s.viewers)}</span><span>${icon("hard-drive")}${bytes(s.size)}</span></div>
+      <div class="ribbon" aria-label="Thời lượng các lần ghi">${recordings.map((r, i) => `<i style="flex:${r.playMs || r.ms || 1}" title="Lần ${i + 1} · ${time(r.playMs || r.ms)}"></i>`).join("")}</div>
+    </div>
+    <div class="actions"><button class="replay" data-open="${s.id}">${icon("play")}${title}</button>
+      <button class="trash" data-remove="${s.id}" aria-label="Xóa phiên @${name(s.id)}">${icon("trash-2")}</button></div>
+  </article>`;
 }
-let lastHistory = "";
+function channelNav() {
+  const users = new Map();
+  for (const s of state.sessions) {
+    const user = name(s.id).toLowerCase();
+    users.set(user, (users.get(user) || 0) + 1);
+  }
+  if (!users.has(channelFilter)) channelFilter = "";
+  const html = [["", state.sessions.length], ...users]
+    .map(
+      ([user, n]) =>
+        `<button data-user="${user}" class="${channelFilter === user ? "chosen" : ""}">${user ? "<b>" + user[0].toUpperCase() + "</b>" : icon("layout-grid")}<span>${user ? "@" + user : "Tất cả kênh"}</span><small>${n}</small></button>`,
+    )
+    .join("");
+  if ($("users").dataset.key !== html) {
+    $("users").dataset.key = html;
+    $("users").innerHTML = html;
+  }
+}
+$("users").onclick = (e) => {
+  const b = e.target.closest("[data-user]");
+  if (!b) return;
+  channelFilter = b.dataset.user;
+  $("lookup").value = "";
+  $("kind").value = "all";
+  showLibrary();
+};
 function library() {
-  const running = state.sessions.filter((s) => state.active.includes(s.id));
-  const past = state.sessions.filter((s) => !state.active.includes(s.id));
+  channelNav();
+  const list = state.sessions.filter(
+    (s) => !channelFilter || name(s.id).toLowerCase() === channelFilter,
+  );
+  const running = list.filter((s) => state.active.includes(s.id));
+  const past = list.filter((s) => !state.active.includes(s.id));
   $("running").textContent = running.length;
-  $("saved").textContent = past.length;
+  $("recordingNow").hidden = !running.length;
+  $("libraryName").textContent = channelFilter
+    ? "@" + channelFilter
+    : "Phiên live";
+  $("overview").innerHTML = [
+    ["radio", "Phiên live", list.length],
+    ["layers", "Lần ghi", list.reduce((n, s) => n + sourcesOf(s).length, 0)],
+    ["clock-3", "Đã ghi", time(list.reduce((n, s) => n + s.ms, 0))],
+    ["database", "Dung lượng", bytes(list.reduce((n, s) => n + s.size, 0))],
+  ]
+    .map(
+      ([symbol, label, value]) =>
+        `<div>${icon(symbol)}<small>${label}</small><strong>${value}</strong></div>`,
+    )
+    .join("");
   const cfg = state.storage;
   if (cfg) {
     const dest = cfg.options.find((o) => o.name === cfg.disk);
     $("disk").textContent =
       (cfg.disk || "Trên máy") +
       " · " +
-      (dest?.online ? "Còn " + bytes(dest.free) : "Chưa kết nối");
+      (dest?.online ? bytes(dest.free) + " trống" : "Ngoại tuyến");
     $("storage").title = dest?.path || "";
   }
-  syncRows(
-    $("channels"),
-    [...running, { id: "add" }],
-    channelHTML,
-    updateChannel,
-  );
-  setText(
-    $("addChannel").querySelector("span"),
-    running.length ? "Thêm kênh" : "Thêm kênh để ghi",
-  );
-  icons();
-  $("addChannel").onclick = () => $("record").click();
+  syncRows($("channels"), running, channelHTML, updateChannel);
   const q = $("lookup").value.trim().toLowerCase().replace(/^@/, "");
   const filtered = past.filter(
     (s) =>
-      name(s.id).toLowerCase().includes(q) &&
-      ($("kind").value === "all" || s.status === $("kind").value),
+      (name(s.id).toLowerCase().includes(q) || s.roomId?.includes(q)) &&
+      ($("kind").value === "all" ||
+        ($("kind").value === "joined"
+          ? sourcesOf(s).length > 1
+          : s.status === $("kind").value)),
   );
   if ($("order").value === "old") filtered.reverse();
   if ($("order").value === "long") filtered.sort((a, b) => b.ms - a.ms);
-  const historyKey = JSON.stringify(filtered);
-  if (historyKey === lastHistory) return;
-  lastHistory = historyKey;
-  const rows = filtered.length
-    ? [{ id: "heading" }, ...filtered]
-    : [{ id: "empty" }];
-  syncRows($("history"), rows, historyHTML, (el, s) => {
-    if (s.id === "heading" || s.id === "empty") return;
-    updatePreview(el, s);
-    const status = el.querySelector("em");
-    if (status.className !== s.status) {
-      status.className = s.status;
-      setText(status, labels[s.status]);
-    }
-    setText(el.querySelector("time"), time(s.ms));
-    setText(el.querySelector(".peak span"), fmt(s.viewers));
-    setText(el.querySelector(".size"), s.size ? bytes(s.size) : "—");
-  });
-  for (const k of selected)
-    if (!filtered.some((s) => s.id === k)) selected.delete(k);
-  selection();
+  $("saved").textContent = filtered.length;
+  const key = JSON.stringify([filtered, segmentMinutes]);
+  if (lastHistory !== key) {
+    lastHistory = key;
+    $("history").innerHTML =
+      filtered.map(historyHTML).join("") ||
+      '<article class="empty">' +
+        icon("library") +
+        "<h2>" +
+        (q || past.length ? "Không có phiên phù hợp" : "Chưa có phiên đã lưu") +
+        "</h2><small>" +
+        (q || past.length
+          ? "Thử thay đổi bộ lọc."
+          : "Bắt đầu ghi để tạo thư viện live của bạn.") +
+        "</small></article>";
+    for (const k of selected)
+      if (!filtered.some((s) => s.id === k)) selected.delete(k);
+    selection();
+  }
+  icons();
 }
+let lastHistory = "";
 $("lookup").oninput = $("kind").onchange = $("order").onchange = library;
 $("library").onclick = (e) => {
   const b = e.target.closest("button");
@@ -1030,11 +1456,33 @@ $("library").onclick = (e) => {
 };
 $("sample").onclick = () => selectSession(demo);
 let switching = false;
+function showLoadingDesk(k) {
+  $("library").hidden = true;
+  $("panel").hidden = false;
+  $("panel").setAttribute("aria-busy", "true");
+  $("loadingChannel").textContent = "@" + name(k);
+  document.title = "@" + name(k) + " · LiveRecorder";
+  $("loadingDesk").hidden = false;
+  $("archive").classList.remove("on");
+  $("dash").classList.add("on");
+  $("warning").textContent = "";
+  document.body.classList.add("reviewing");
+  window.scrollTo(0, 0);
+  icons();
+}
+function hideLoadingDesk() {
+  $("panel").removeAttribute("aria-busy");
+  $("loadingDesk").hidden = true;
+}
 function showLibrary() {
+  hideLoadingDesk();
+  loadedParts.clear();
+  pendingSeek = null;
   setupMusic(null);
   revision++;
   switching = false;
   video.pause();
+  timelineMedia = null;
   if (playingId) {
     hls?.destroy();
     hls = null;
@@ -1042,26 +1490,71 @@ function showLibrary() {
     video.load();
     playingId = null;
   }
+  document.body.classList.remove("reviewing");
   $("library").hidden = false;
   $("panel").hidden = true;
   $("archive").classList.add("on");
   $("dash").classList.remove("on");
   library();
+  saveRoute(true);
 }
-async function selectSession(k) {
+async function selectSession(k, params = null) {
+  if (!params && !$("panel").hidden && (k === id || switching)) return;
+  pendingSeek = null;
+  journalSeconds = 0;
+  viewMode = params?.get("view") === "sources" ? "sources" : "chapters";
+  if (k !== id) loadedParts.clear();
   $("search").value = $("filter").value = "";
+  $("search").value = params?.get("search") || "";
+  $("limitFeed").checked = params?.get("segment") === "1";
+  if (params?.has("giftStep") && !params.has("trendStep"))
+    params.set("trendStep", params.get("giftStep"));
+  for (const field of ["filter", "metric", "trendStep"])
+    readSelect(field, params || new URLSearchParams());
   shown = 80;
   switching = true;
-  $("archive").classList.remove("on");
-  $("dash").classList.add("on");
+  statsRange = draftRange = null;
+  period = "all";
+  rangeModeOn(false);
+  video.pause();
+  timelineMedia = null;
+  showLoadingDesk(k);
+  const request = revision + 1;
+  if (!routing) {
+    const params = new URLSearchParams(location.search);
+    for (const field of [
+      "t",
+      "zoom",
+      "music",
+      "view",
+      "range",
+      "segment",
+      "search",
+      "filter",
+      "metric",
+      "trendStep",
+      "giftStep",
+      "period",
+    ])
+      params.delete(field);
+    params.set("live", k);
+    window.history.pushState(null, "", "?" + params);
+  }
   try {
     await load(k);
+    if (request !== revision) return;
+    hideLoadingDesk();
+    $("warning").textContent = "";
     if (!switching || id !== k) return;
     switching = false;
     $("library").hidden = true;
     $("panel").hidden = false;
+    document.body.classList.add("reviewing");
+    drawTimeline();
+    saveRoute();
     window.scrollTo(0, 0);
   } catch {
+    if (request !== revision) return;
     $("warning").textContent = "Không tải được phiên.";
     showLibrary();
   }
@@ -1079,7 +1572,7 @@ function confirmStop(k) {
   );
   $("body").querySelector("button").onclick = async () => {
     try {
-      await api("/stop?id=" + k, true);
+      await api("/stop?id=" + (currentLive(k)?.activeId || k), true);
       modal.close();
       refresh();
     } catch (err) {
@@ -1089,31 +1582,27 @@ function confirmStop(k) {
 }
 $("record").innerHTML = icon("plus") + "Ghi phiên mới";
 $("record").onclick = () => {
-  openBox(
-    "Ghi TikTok LIVE",
-    `<form><label for="recent">Kênh gần đây</label><select id="recent"><option value="">Chọn kênh từ lịch sử…</option></select><label for="accounts">Tài khoản hoặc URL · mỗi dòng một kênh</label><textarea id="accounts" required autofocus rows="4" placeholder="@username&#10;@username_2"></textarea>
-    <label for="quality">Chất lượng ghi</label>
-    <select id="quality">
-      <option value="best">Cao nhất có sẵn</option>
-      <option value="hd">Ưu tiên HD</option>
-      <option value="sd">Ưu tiên SD</option>
-      <option value="low">Thấp nhất có sẵn</option>
-      <option value="audio">Chỉ âm thanh và dữ liệu</option>
-      <option value="none">Không ghi video · Chỉ dữ liệu</option>
-    </select>
-    <div id="captureSettings"><label for="interval">Chụp ảnh mỗi (giây)</label><input id="interval" type="number" min="0" max="3600" required value="30"><small>Chụp ngay đầu phiên, sau đó theo chu kỳ. Nhập 0 để tắt.</small></div>
-    <small id="qualityHint" hidden></small><div id="err" role="alert"></div><button class="primary">Bắt đầu ghi</button></form>`,
-  );
-  const quality = $("quality");
-  quality.onchange = () => {
-    const audio = quality.value === "audio";
-    const noVideo = audio || quality.value === "none";
-    $("captureSettings").hidden = $("interval").disabled = noVideo;
-    $("qualityHint").hidden = !noVideo;
-    $("qualityHint").textContent = audio
-      ? "Tải âm thanh M4A trong Xuất dữ liệu. Không chụp ảnh."
-      : "Chỉ lưu tương tác và thống kê, không ghi hình, âm thanh hay ảnh.";
-  };
+  openBox("Ghi TikTok LIVE", $("recordTemplate").innerHTML);
+  $("heading").insertAdjacentHTML("afterbegin", icon("radio"));
+  icons();
+  const form = $("recordForm"),
+    quality = $("quality");
+  $("recordDisk").textContent = $("disk").textContent || "Trên máy";
+  $("recordDisk").title = $("storage").title;
+  function updateMode() {
+    const mode = form.elements.mode.value;
+    $("captureSettings").hidden =
+      $("interval").disabled =
+      quality.disabled =
+        mode !== "video";
+    $("qualityHint").textContent = {
+      video: "Lưu video có âm thanh, tương tác và thống kê.",
+      audio: "Lưu âm thanh M4A, tương tác và thống kê.",
+      none: "Chỉ lưu tương tác và thống kê của phiên live.",
+    }[mode];
+  }
+  for (const radio of form.elements.mode) radio.onchange = updateMode;
+  updateMode();
   const recent = $("recent"),
     input = $("accounts");
   const seen = new Set();
@@ -1123,65 +1612,86 @@ $("record").onclick = () => {
       key = channel.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    recent.add(
-      new Option(
-        "@" + channel + (active.has(key) ? " · Đang ghi" : ""),
-        channel,
-      ),
+    const option = new Option(
+      "@" + channel + (active.has(key) ? " · Đang ghi" : ""),
+      channel,
     );
+    option.disabled = active.has(key);
+    recent.add(option);
   }
   if (!seen.size) {
     recent.options[0].text = "Chưa có lịch sử ghi";
     recent.disabled = true;
   }
+  function accounts() {
+    const unique = new Map();
+    for (const line of input.value.split(/[\n,]+/)) {
+      const value = line.trim();
+      if (!value) continue;
+      const key =
+        value
+          .match(
+            /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]{1,64})(?:\/live\/?(?:\?.*)?)?$/,
+          )?.[1]
+          ?.toLowerCase() ?? value;
+      if (!unique.has(key)) unique.set(key, value);
+    }
+    return unique;
+  }
+  function updateCount() {
+    const n = accounts().size;
+    $("channelCount").textContent = n + " kênh";
+    form.querySelector("button span").textContent =
+      n > 1 ? "Ghi " + n + " kênh" : "Bắt đầu ghi";
+  }
+  input.oninput = () => {
+    $("err").textContent = "";
+    updateCount();
+  };
   recent.onchange = () => {
     const channel = recent.value;
     if (!channel) return;
-    const exists = input.value.split(/[\n,]+/).some(
-      (line) =>
-        line
-          .trim()
-          .replace(/^https?:\/\/(?:www\.)?tiktok\.com\//i, "")
-          .replace(/^@/, "")
-          .split("/")[0]
-          .toLowerCase() === channel.toLowerCase(),
-    );
-    if (!exists)
+    if (!accounts().has(channel.toLowerCase()))
       input.value = [input.value.trimEnd(), "@" + channel]
         .filter(Boolean)
         .join("\n");
     recent.value = "";
+    input.oninput();
     input.focus();
     input.scrollTop = input.scrollHeight;
   };
-  $("body").firstChild.onsubmit = async (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = e.target.querySelector("button");
-    if (quality.value !== "best" && !state.supportsQuality) {
+    const btn = form.querySelector("button");
+    if (btn.disabled) return;
+    const mode = form.elements.mode.value;
+    const selectedQuality = mode === "video" ? quality.value : mode;
+    if (selectedQuality !== "best" && !state.supportsQuality) {
       $("err").textContent =
         "Máy chủ chưa hỗ trợ chọn chất lượng. Khi các phiên đã kết thúc, hãy khởi động lại máy chủ và tải lại trang.";
       return;
     }
-    const accounts = [
-      ...new Set(
-        $("accounts")
-          .value.split(/[\n,]+/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-      ),
-    ];
-    if (!accounts.length) {
+    const channels = [...accounts().values()];
+    if (!channels.length) {
       $("err").textContent = "Nhập ít nhất một kênh";
       return;
     }
     btn.disabled = true;
+    form.querySelector(".recordFields").inert = true;
+    btn.querySelector("span").textContent = "Đang bắt đầu…";
+    $("err").textContent = "";
     const interval = $("interval").disabled ? "0" : $("interval").value;
     const errors = [];
     await Promise.all(
-      accounts.map(async (a) => {
+      channels.map(async (a) => {
         try {
           await api(
-            "/start?name=" + encodeURIComponent(a) + "&interval=" + interval + "&quality=" + quality.value,
+            "/start?name=" +
+              encodeURIComponent(a) +
+              "&interval=" +
+              interval +
+              "&quality=" +
+              selectedQuality,
             true,
           );
         } catch (err) {
@@ -1189,11 +1699,21 @@ $("record").onclick = () => {
         }
       }),
     );
-    if (errors.length !== accounts.length) showLibrary();
+    if (!form.isConnected || !modal.open) {
+      refresh();
+      return;
+    }
+    if (errors.length !== channels.length) {
+      channelFilter = "";
+      showLibrary();
+    }
     if (errors.length) {
       $("accounts").value = errors.map((r) => r[0]).join("\n");
       $("err").textContent = errors.map((r) => r.join(" — ")).join("\n");
+      form.querySelector(".recordFields").inert = false;
       btn.disabled = false;
+      updateCount();
+      input.focus();
     } else modal.close();
     refresh();
   };
@@ -1205,8 +1725,26 @@ async function refresh() {
     const prev = state;
     const next = await api("/sessions");
     if (token !== tick) return;
+    if (next.lives) {
+      next.sessions = next.lives;
+      next.ids = next.sessions.map((s) => s.id);
+      next.active = next.sessions.filter((s) => s.activeId).map((s) => s.id);
+      delete next.lives;
+    }
+    if (id && id !== demo && !next.ids.includes(id) && !switching) {
+      const parent = next.sessions.find((s) =>
+        sourcesOf(s).some((p) => p.id === id),
+      );
+      if (parent) {
+        id = parent.id;
+        saveRoute();
+      } else {
+        id = undefined;
+        if (!$("panel").hidden) showLibrary();
+      }
+    }
     state = next;
-    $("warning").textContent = "";
+    if (!switching) $("warning").textContent = "";
     $("status").textContent = state.active.length
       ? state.active.length + " đang ghi"
       : "Sẵn sàng";
@@ -1215,7 +1753,11 @@ async function refresh() {
     } else if (
       id &&
       !switching &&
-      (state.active.includes(id) || prev.active?.includes(id) || busy)
+      (state.active.includes(id) ||
+        prev.active?.includes(id) ||
+        busy ||
+        JSON.stringify(currentLive(id)) !==
+          JSON.stringify(prev.sessions.find((s) => s.id === id)))
     )
       await load(id);
   } catch {
@@ -1234,109 +1776,369 @@ video.addEventListener("timeupdate", () => {
 let playingId,
   hls,
   busy = false,
-  origin = 0,
-  frameKey = "",
-  frameNames = [];
+  origin = 0;
 let music;
+const songText = (track) =>
+  [track.title, track.artist].filter(Boolean).join(" · ");
 function setupMusic(data) {
-  $("music").hidden = !data;
+  $("musicButton").hidden = !data;
+  if (!data) $("music").close();
   if (data && music?.id === id && music.source === data.source) return;
-  music = data && { ...data, id };
+  music = data && { ...data, id, runs: [], failed: new Map() };
   $("musicStatus").textContent = "";
+  $("scanProgress").hidden = true;
   $("tracks").replaceChildren();
   if (music) {
-    for (const [start, track] of Object.entries(music.tracks))
-      if (track) addTrack(Number(start), track);
+    rebuildMusic();
     updateMusic();
   }
 }
-function addTrack(start, track) {
-  const row = document.createElement("div");
-  row.dataset.start = start;
-  const jump = document.createElement("button");
-  jump.textContent = time(start * 1000);
-  jump.title = "Tua đến đoạn nhạc";
-  jump.onclick = () => seek(start);
-  const title = document.createElement("span");
-  title.textContent = [track.title, track.artist].filter(Boolean).join(" · ");
-  row.append(jump, title);
-  if (/^https:\/\//i.test(track.url)) {
-    const link = document.createElement("a");
-    link.href = track.url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "Mở ↗";
-    row.append(link);
+
+// Times in music.json are in seconds relative to each original recording.
+// The timeline uses integer milliseconds and skips missing media during playback.
+function rebuildMusic() {
+  const runs = [],
+    songs = new Map();
+  for (const part of parts.length ? parts : [null]) {
+    // Numeric property keys are enumerated in ascending local-second order.
+    for (const [sec, track] of Object.entries(part?.tracks ?? music.tracks)) {
+      if (!track || (part && Number(sec) * 1000 >= part.length)) continue;
+      const start = (part?.offset ?? 0) + Number(sec) * 1000;
+      const end = Math.min(
+        start + music.seconds * 1000,
+        part ? part.offset + part.length : Infinity,
+      );
+      const key = songText(track).normalize("NFC").trim().toLowerCase();
+      const last = runs.at(-1);
+      // Bridge at most one quick-scan interval, never a recording gap or a different song.
+      if (
+        last?.key === key &&
+        start - last.sample <= 48000 &&
+        axisTime(start) - start === axisTime(last.sample) - last.sample
+      ) {
+        last.end = end;
+        last.sample = start;
+      } else {
+        const run = { key, track, start, end, sample: start };
+        runs.push(run);
+        if (!songs.has(key)) songs.set(key, []);
+        songs.get(key).push(run);
+      }
+    }
   }
-  const list = $("tracks");
-  const next = Array.from(list.children).find((el) => Number(el.dataset.start) > start);
-  list.insertBefore(row, next ?? null);
+  music.runs = runs;
+  music.count = songs.size;
+  const list = $("tracks"),
+    scroll = list.scrollTop;
+  const fragment = document.createDocumentFragment();
+  for (const entries of songs.values()) {
+    const { track } = entries[0];
+    const row = document.createElement("div");
+    row.innerHTML = `<div class="trackInfo"><div>${esc(track.title)}</div><small>${esc(track.artist)}</small></div>`;
+    if (/^https:\/\//i.test(track.url)) {
+      const link = document.createElement("a");
+      link.href = track.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Mở ↗";
+      row.append(link);
+    }
+    const jumps = document.createElement("div");
+    jumps.className = "songTimes";
+    for (const run of entries) {
+      const button = document.createElement("button");
+      button.dataset.start = run.start / 1000;
+      button.textContent = time(run.start) + " – " + time(songEnd(run));
+      button.title = "Nghe lại · Khoảng thời gian ước tính";
+      button.onclick = () => {
+        closeMusic();
+        seek(run.start / 1000);
+      };
+      jumps.append(button);
+    }
+    row.append(jumps);
+    fragment.append(row);
+  }
+  list.replaceChildren(fragment);
+  list.scrollTop = scroll;
+  setText($("songCount"), songs.size + " bài · " + runs.length + " đoạn");
 }
-function currentStart() {
-  return Math.floor(video.currentTime / music.seconds) * music.seconds;
+function songEnd(run) {
+  return Math.min(
+    run.end,
+    playingId === id && Number.isFinite(video.duration)
+      ? Math.round(video.duration * 1000)
+      : Infinity,
+  );
+}
+function songAt(ms) {
+  const run = music?.runs.findLast((r) => r.start <= ms);
+  return run && ms < songEnd(run) ? run.track : null;
+}
+function songLane() {
+  if (!music?.runs.length) return "Chưa có bài hát được nhận diện";
+  return music.runs
+    .map((run) => {
+      const left = axisTime(run.start),
+        length = Math.min(spanMs, run.end) - run.start;
+      if (length <= 0) return "";
+      return `<span style="left:${(100 * left) / elapsedMs}%;width:${(100 * length) / elapsedMs}%">${esc(songText(run.track))}</span>`;
+    })
+    .join("");
+}
+
+// Cache identity is the original recording and its local 12-second slot.
+// Global time is only used for display and navigation.
+function musicSample(job, part, local) {
+  const sourceId = part?.id ?? job.id;
+  return {
+    sourceId,
+    local,
+    key: sourceId + "/" + local,
+    ms: (part?.offset ?? 0) + local * 1000,
+    tracks: part?.tracks ?? job.tracks,
+  };
+}
+function currentSample() {
+  const ms = Math.round(cursorSeconds() * 1000),
+    part = partAt(ms);
+  const local =
+    Math.floor((ms - (part?.offset ?? 0)) / (music.seconds * 1000)) *
+    music.seconds;
+  return musicSample(music, part, local);
+}
+function cachedSample(sample) {
+  return Object.hasOwn(sample.tracks, sample.local);
 }
 function updateMusic() {
   if (!music) return;
-  const start = currentStart();
-  const track = music.tracks[start];
-  const ready = Number.isFinite(video.duration) && video.duration > 0;
-  $("identify").disabled = !ready || !!music.running;
+  const ready =
+    playingId === id && Number.isFinite(video.duration) && video.duration > 0;
+  const busy = !!music.running;
+  const sample = currentSample(),
+    start = sample.ms / 1000,
+    part = partAt(sample.ms);
+  const end = part ? (part.offset + part.length) / 1000 : video.duration;
+  const track = songAt(cursorSeconds() * 1000);
+  setText(
+    $("musicCount"),
+    busy ? music.done + "/" + music.total : music.count || "",
+  );
+  $("scanScope").options[2].disabled = !statsRange;
+  if (!statsRange && $("scanScope").value === "range")
+    $("scanScope").value = "all";
+  $("scanScope").disabled = $("scanStep").disabled = busy;
+  $("identify").disabled = !ready || busy || end - start < 1;
   $("scan").disabled = !ready || music.running === "single" || !!music.stop;
-  $("scan").textContent = music.stop ? "Đang dừng…" :
-    music.running === "all" ? "Dừng quét" : "Quét cả video";
-  $("nowMusic").textContent = !ready ? "Đang tải thời lượng…" :
-    time(start * 1000) + " – " + time(Math.min(start + music.seconds, video.duration) * 1000) +
-    " · " + (track === undefined ? "Chưa tìm" : track === null ? "Không nhận diện được" :
-      [track.title, track.artist].filter(Boolean).join(" · "));
+  $("retryMusic").hidden = busy || !music.failed.size;
+  if (!busy && ready && $("music").open) {
+    const scope = $("scanScope").value;
+    const { pending, total } = musicPlan(music, scope);
+    const reused = total - pending.length;
+    setText(
+      $("scanPlan"),
+      total
+        ? `Đã lưu ${fmt(reused)}/${fmt(total)} mẫu · ${pending.length ? "Cần quét " + fmt(pending.length) + " mẫu từ " + time(pending[0].ms) : "Không cần quét lại"}`
+        : "Không có mẫu âm thanh trong khoảng này.",
+    );
+  } else if (!ready) setText($("scanPlan"), "");
+  $("scanPlan").hidden = busy;
+
+  setText(
+    $("scan"),
+    music.stop
+      ? "Đang dừng…"
+      : busy
+        ? "Dừng quét"
+        : music.paused
+          ? "Tiếp tục quét"
+          : "Bắt đầu quét",
+  );
+  setText(
+    $("sampleTime"),
+    ready
+      ? time(start * 1000) +
+          " – " +
+          time(Math.min(start + music.seconds, end) * 1000)
+      : "Đang tải thời lượng…",
+  );
+  setText(
+    $("currentSong"),
+    track
+      ? songText(track)
+      : sample.tracks[sample.local] === null
+        ? "Không nhận diện được"
+        : "Chưa nhận diện tại đây",
+  );
 }
-function musicSamples(job, duration) {
-  const starts = [];
-  const skipSeconds = 36;
-  for (let start = 0; start + 1 <= duration; start += job.seconds + skipSeconds) {
-    if (!Object.hasOwn(job.tracks, start)) starts.push(start);
+function musicPlan(job, scope) {
+  if (scope === "single") return { pending: [currentSample()], total: 1 };
+  if (scope === "retry")
+    return { pending: [...job.failed.values()], total: job.failed.size };
+  if (job.paused)
+    return {
+      pending: job.paused.filter((s) => !cachedSample(s)),
+      total: job.paused.length,
+    };
+  const key = [
+    scope,
+    $("scanStep").value,
+    video.duration,
+    scope === "cursor" ? currentSample().key : statsRange,
+  ].join("|");
+  if (job.plan?.key === key) return job.plan;
+  let total = 0;
+  const starts = [],
+    step = Number($("scanStep").value) * 1000,
+    unit = job.seconds * 1000;
+  const [from, to] =
+    scope === "range"
+      ? statsRange
+      : [
+          scope === "cursor" ? axisTime(Math.round(cursorSeconds() * 1000)) : 0,
+          Infinity,
+        ];
+  for (const p of parts.length
+    ? parts
+    : [{ offset: 0, elapsed: 0, length: Math.round(video.duration * 1000) }]) {
+    const a = Math.max(0, from - p.elapsed),
+      b = Math.min(p.length, to - p.elapsed);
+    if (a >= b) continue;
+    // The server accepts only multiples of 12 s in each source. Include the sample containing the cursor.
+    for (
+      let local = Math.floor(a / unit) * unit;
+      local < b && local + 1000 <= p.length;
+      local += step
+    ) {
+      total++;
+      const sample = musicSample(job, p, local / 1000);
+      if (!cachedSample(sample)) starts.push(sample);
+    }
   }
-  return starts;
+  job.plan = { key, total, pending: starts };
+  return job.plan;
 }
-async function scanMusic(all) {
+async function scanMusic(scope) {
   const job = music;
   if (!job || job.running) return;
-  job.running = all ? "all" : "single";
+  const batch = scope !== "single" && scope !== "retry";
+  const { pending: starts, total } = musicPlan(job, scope);
+  const reused = total - starts.length;
+  if (batch) job.paused = null;
+  job.running = scope;
+  job.done = 0;
+  job.total = starts.length;
+  const status = $("musicStatus"),
+    progress = $("scanProgress");
+  progress.hidden = scope === "single" || !starts.length;
+  progress.max = starts.length || 1;
+  progress.value = 0;
+  let consecutive = 0,
+    lastError = "",
+    errors = 0;
   updateMusic();
-  const status = $("musicStatus");
-  const starts = all ? musicSamples(job, video.duration) : [currentStart()];
   try {
-    for (const [index, start] of starts.entries()) {
+    for (const sample of starts) {
+      if (music !== job || switching) return;
       if (job.stop) break;
-      if (Object.hasOwn(job.tracks, start)) continue;
-      const progress = all ? (index + 1) + "/" + starts.length + " · " : "";
-      status.textContent = progress + "Đang tìm từ " + time(start * 1000) + "…";
-      const { track } = await api("/music?id=" + job.id + "&start=" + start, true);
-      if (music !== job) return;
-      job.tracks[start] = track;
-      if (!available.includes("music.json")) available.push("music.json");
-      if (track) addTrack(start, track);
+      const { sourceId, local, ms, tracks, key } = sample;
+      status.textContent = `Đang tìm tại ${time(ms)} · ${job.done + 1}/${starts.length}${reused ? " · Dùng lại " + fmt(reused) + " mẫu" : ""}${errors ? " · " + errors + " lỗi" : ""}`;
+      if (!cachedSample(sample)) {
+        try {
+          const { track } = await api(
+            "/music?id=" + encodeURIComponent(sourceId) + "&start=" + local,
+            true,
+          );
+          if (music !== job) return;
+          tracks[local] = track;
+          job.plan = null;
+          job.failed.delete(key);
+          consecutive = 0;
+          const files = sourceFiles.find((f) => f.id === sourceId)?.available;
+          if (files && !files.includes("music.json")) files.push("music.json");
+        } catch (error) {
+          if (music !== job) return;
+          job.failed.set(key, sample);
+          lastError = error.message;
+          errors++;
+          consecutive++;
+        }
+        if (tracks[local]) {
+          rebuildMusic();
+          const lane = $("layers").querySelector(".songs");
+          if (lane) lane.innerHTML = songLane();
+          moveNeedle();
+        }
+      }
+      progress.value = ++job.done;
       updateMusic();
+      if (consecutive >= 3) break;
     }
-    status.textContent = job.stop ? "Đã dừng quét" : all ?
-      "Đã quét xong · " + $("tracks").childElementCount + " đoạn có nhạc được nhận diện" :
-      time(starts[0] * 1000) + " · " + (job.tracks[starts[0]]?.title ?? "Không nhận diện được bài hát");
-  } catch (error) {
-    if (music === job) status.textContent = error.message;
+    if (music !== job) return;
+    if (batch && job.done < starts.length) job.paused = starts.slice(job.done);
+    status.textContent = errors
+      ? (job.paused ? "Đã tạm dừng" : "Đã xử lý " + job.done + " mốc") +
+        " · " +
+        errors +
+        " lỗi. " +
+        lastError
+      : job.stop
+        ? "Đã dừng quét · " + job.done + "/" + starts.length
+        : scope === "single"
+          ? (starts[0].tracks[starts[0].local]?.title ??
+            "Không nhận diện được bài hát")
+          : "Đã quét xong · " +
+            fmt(job.done) +
+            " mẫu mới" +
+            (reused ? " · Dùng lại " + fmt(reused) + " mẫu" : "");
   } finally {
     job.running = null;
     job.stop = false;
-    updateMusic();
+    if (music === job) updateMusic();
   }
 }
-$("identify").onclick = () => scanMusic(false);
+function openMusic() {
+  $("scanScope").value =
+    music.running || music.paused
+      ? $("scanScope").value
+      : statsRange
+        ? "range"
+        : cursorSeconds() > 0
+          ? "cursor"
+          : "all";
+  $("music").showModal();
+  updateMusic();
+  saveRoute();
+}
+$("musicButton").onclick = openMusic;
+function closeMusic() {
+  $("music").close();
+  saveRoute();
+}
+$("closeMusic").onclick = closeMusic;
+$("music").oncancel = (e) => {
+  e.preventDefault();
+  closeMusic();
+};
+$("scanScope").onchange = $("scanStep").onchange = () => {
+  music.paused = null;
+  $("scanProgress").hidden = true;
+  $("musicStatus").textContent = "";
+  updateMusic();
+};
+$("identify").onclick = () => scanMusic("single");
+$("retryMusic").onclick = () => scanMusic("retry");
 $("scan").onclick = () => {
   if (music.running) {
     music.stop = true;
     updateMusic();
-  } else scanMusic(true);
+  } else scanMusic($("scanScope").value);
 };
 video.addEventListener("timeupdate", updateMusic);
-video.addEventListener("durationchange", updateMusic);
+video.addEventListener("durationchange", () => {
+  if (music) rebuildMusic();
+  updateMusic();
+});
 
 function updateMedia(media, rows) {
   setupMusic(media?.ready && !media.busy ? media.music : null);
@@ -1346,7 +2148,12 @@ function updateMedia(media, rows) {
     fullAt(origin + (playingId === id ? video.currentTime : 0) * 1000) +
     " (UTC+7)";
   busy = media?.busy;
-  if (playingId && playingId !== id) {
+  const signature = parts.map((p) => p.id).join("/");
+  const resume =
+    playingId === id && signature !== playingSources
+      ? { id, at: video.currentTime, play: !video.paused }
+      : null;
+  if (playingId && (playingId !== id || resume || !media?.ready)) {
     hls?.destroy();
     hls = null;
     video.pause();
@@ -1355,11 +2162,15 @@ function updateMedia(media, rows) {
     playingId = null;
   }
   const quality = state.sessions.find((s) => s.id === id)?.quality;
-  $("studio").hidden = ["none", "audio"].includes(quality) ||
+  $("studio").hidden =
+    ["none", "audio"].includes(quality) ||
     (!available.includes("video.mkv") && !active);
   if ($("studio").hidden) return;
   const base = "/media/" + id + "/";
   $("prepare").hidden = media.ready || active || busy;
+  $("playStatus").title = parts.length
+    ? parts.length + " lần ghi cùng phòng"
+    : "";
   $("player").hidden = !media.ready;
   $("edge").hidden = !active;
   $("playStatus").textContent = media.failed
@@ -1367,106 +2178,98 @@ function updateMedia(media, rows) {
     : media.ready
       ? active
         ? "Đang ghi · Phát trễ vài giây"
-        : "Phát lại"
+        : parts.length
+          ? "Đã nối " + parts.length + " lần ghi"
+          : "Phát lại"
       : active || busy
         ? "Đang chuẩn bị video…"
         : "Chưa có bản phát";
   if (media.ready && playingId !== id) {
     playingId = id;
-    const source = base + "play.m3u8";
+    playingSources = signature;
+    const source = parts.length ? "/live.m3u8?id=" + id : base + "play.m3u8";
+    if (resume)
+      video.addEventListener(
+        "loadedmetadata",
+        () => {
+          if (playingId !== resume.id || playingSources !== signature) return;
+          seek(resume.at);
+          if (resume.play) video.play().catch(() => {});
+        },
+        { once: true },
+      );
     if (Hls.isSupported()) {
       hls = new Hls({ maxBufferLength: 25 });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal)
           $("playStatus").textContent =
-            "Không phát được video. Bạn có thể tải MKV trong Xuất dữ liệu.";
+            "Không phát được video. Bạn có thể tải MKV trong Tệp gốc.";
       });
       hls.loadSource(source);
       hls.attachMedia(video);
     } else video.src = source;
     video.defaultPlaybackRate = Number($("speed").value);
   }
-  $("shotTitle").hidden = !media.interval;
-  $("count").textContent =
-    media.frames.length + " ảnh · mỗi " + media.interval + " giây";
-  const key = id + ":" + media.interval + ":" + origin;
-  if (frameKey !== key || !frameNames.every((f, i) => media.frames[i] === f)) {
-    $("frames").replaceChildren();
-    frameNames = [];
-    frameKey = key;
-  }
-  if (media.frames.length > frameNames.length) {
-    const appended = media.frames
-      .slice(frameNames.length)
-      .map((f) => {
-        const sec = parseInt(f.slice(6), 10) * media.interval;
-        return (
-          '<div><button data-sec="' +
-          sec +
-          '"><img loading="lazy" src="' +
-          base +
-          f +
-          '" alt="Tua đến"><span>' +
-          fullAt(origin + sec * 1000) +
-          '</span></button><a download="' +
-          id +
-          "-" +
-          f +
-          '" href="' +
-          base +
-          f +
-          '" aria-label="Tải ảnh ' +
-          fullAt(origin + sec * 1000) +
-          '">' +
-          icon("download") +
-          "</a></div>"
-        );
-      })
-      .join("");
-    $("frames").insertAdjacentHTML("beforeend", appended);
-    frameNames = media.frames;
-  }
 }
 $("prepare").onclick = async () => {
   $("prepare").disabled = true;
   try {
-    await api("/prepare?id=" + id, true);
-    await load(id);
+    const target = id;
+    for (const p of parts.length ? parts.filter((p) => !p.ready) : [{ id }])
+      await api("/prepare?id=" + p.id, true);
+    if (id === target && !$("panel").hidden) await load(target);
   } catch {
     $("playStatus").textContent = "Không tạo được bản phát";
   } finally {
     $("prepare").disabled = false;
   }
 };
-function seek(sec) {
-  if (!playingId) return;
-  if (video.readyState === 0) {
-    const target = playingId;
-    video.addEventListener(
-      "loadedmetadata",
-      () => {
-        if (playingId === target) seek(sec);
-      },
-      { once: true },
-    );
-    return;
-  }
-  video.currentTime = Math.min(
-    Math.max(0, sec),
-    Math.max(0, video.duration - 0.05),
-  );
+let pendingSeek = null,
+  journalSeconds = 0;
+function cursorSeconds() {
+  if (timelineMedia?.journal) return journalSeconds;
+  return pendingSeek?.id === id ? pendingSeek.at : video.currentTime;
 }
-$("frames").onclick = (e) => {
-  const button = e.target.closest("button");
-  if (button) seek(Number(button.dataset.sec));
-};
+function revealTimelineTarget() {
+  (timelineMedia?.journal ? $("timeline") : video).scrollIntoView({
+    block: "nearest",
+  });
+}
+function seek(sec) {
+  if (!Number.isFinite(sec)) return;
+  if (timelineMedia?.journal) {
+    journalSeconds = Math.max(0, Math.min(sec, spanMs / 1000));
+  } else if (!playingId) return;
+  else if (!video.readyState || !Number.isFinite(video.duration)) {
+    pendingSeek = { id: playingId, at: sec };
+  } else {
+    pendingSeek = null;
+    video.currentTime = Math.max(0, Math.min(sec, video.duration - 0.05));
+  }
+  if (timelineMedia) {
+    moveNeedle();
+    reveal(Math.min(spanMs, Math.max(0, sec * 1000)));
+    saveRoute();
+  }
+}
+function applyPendingSeek() {
+  if (
+    pendingSeek &&
+    playingId === pendingSeek.id &&
+    video.readyState &&
+    Number.isFinite(video.duration)
+  )
+    seek(pendingSeek.at);
+}
+video.addEventListener("loadedmetadata", applyPendingSeek);
+video.addEventListener("durationchange", applyPendingSeek);
 $("events").onclick = (e) => {
   const person = e.target.closest("[data-person]");
   if (person) return showPerson(displayedPeople[Number(person.dataset.person)]);
   const button = e.target.closest(".stamp");
   if (button) {
     seek((Number(button.dataset.ms) - origin) / 1000);
-    video.scrollIntoView({ block: "nearest" });
+    revealTimelineTarget();
   }
 };
 $("back").onclick = () => seek(video.currentTime - 10);
@@ -1490,11 +2293,801 @@ $("capture").onclick = () => {
   link.download =
     id +
     "-" +
-    new Date(sessionStart + origin + video.currentTime * 1000)
+    new Date(wallTime(origin + video.currentTime * 1000))
       .toISOString()
       .replaceAll(":", "-") +
     ".jpg";
   link.click();
 };
+let viewMode = "chapters",
+  chapterKey = "";
+function configureChapters() {
+  openBox(
+    "Chia đoạn quản lý",
+    `<p>Mỗi phiên được chia thành các đoạn liên tiếp để dễ tìm và xem lại. Đổi thời lượng sẽ cập nhật mọi phiên, giữ nguyên các bản ghi gốc.</p>
+    <form id="intervalForm"><label>Độ dài mỗi đoạn (phút)<input id="minutes" type="number" min="1" max="999" required value="${segmentMinutes}"></label>
+    <button class="primary">Áp dụng</button></form>`,
+  );
+  $("intervalForm").onsubmit = (e) => {
+    e.preventDefault();
+    segmentMinutes = Number($("minutes").value);
+    localStorage.setItem("liveMinutes", segmentMinutes);
+    modal.close();
+    chapterSettings();
+    if ($("panel").hidden) library();
+    else {
+      drawTimeline();
+      feed();
+    }
+  };
+}
+function chapterSettings() {
+  for (const b of document.querySelectorAll(".segmentConfig")) {
+    b.innerHTML = icon("sliders-horizontal") + segmentMinutes + " phút / đoạn";
+    b.onclick = configureChapters;
+  }
+  icons();
+}
+chapterSettings();
+function chapters() {
+  const key = [id, segmentMinutes, spanMs, viewMode, parts.length].join("/");
+  if (key === chapterKey) return;
+  chapterKey = key;
+  const list = viewMode === "sources" && parts.length ? parts : clips;
+  const counts = list.map(() => 0);
+  for (const e of allEvents) {
+    const ms = e.ms - origin;
+    if (ms < 0 || ms > spanMs) continue;
+    const idx =
+      viewMode === "sources"
+        ? Math.max(0, parts.indexOf(partAt(ms)))
+        : chapterIndex(ms);
+    counts[idx]++;
+  }
+  $("chapters").innerHTML = list
+    .map((p, i) => {
+      const prev = list[i - 1];
+      const gap = prev && p.elapsed - prev.elapsed - prev.length;
+      return `<button data-ms="${p.offset}">
+      <span>${String(i + 1).padStart(2, "0")}</span><div>${time(p.offset)} – ${time(p.offset + p.length)}
+      <small>${clockAt(origin + p.offset)} · ${fmt(counts[i])} tương tác</small>
+      ${gap > 0 ? '<small class="gap">Ngắt ' + time(gap) + "</small>" : ""}</div></button>`;
+    })
+    .join("");
+  $("chapterTab").textContent = "Đoạn (" + clips.length + ")";
+  $("sourceTab").textContent = "Lần ghi (" + (parts.length || 1) + ")";
+  $("chapterTab").classList.toggle("active", viewMode === "chapters");
+  $("sourceTab").classList.toggle("active", viewMode === "sources");
+}
+$("chapters").onclick = (e) => {
+  const b = e.target.closest("[data-ms]");
+  if (b) seek(Number(b.dataset.ms) / 1000);
+};
+$("chapterTab").onclick = () => {
+  viewMode = "chapters";
+  drawTimeline();
+  saveRoute();
+};
+$("sourceTab").onclick = () => {
+  viewMode = "sources";
+  drawTimeline();
+  saveRoute();
+};
+function updateChapter(ms) {
+  const index =
+    viewMode === "sources"
+      ? Math.max(0, parts.indexOf(partAt(ms)))
+      : chapterIndex(ms);
+  const list = $("chapters");
+  const next = list.children[Math.min(index, list.childElementCount - 1)];
+  if (!next || next.classList.contains("current")) return;
+  list.querySelector(".current")?.classList.remove("current");
+  next.classList.add("current");
+  list.scrollTop = next.offsetTop - list.offsetTop - 60;
+}
+
+const rail = $("rail");
+let timelineMedia, spanMs, buckets, binMs;
+function setupTimeline(media) {
+  const quality = currentLive(id)?.quality;
+  const journal = quality === "audio" || quality === "none";
+  timelineMedia = journal
+    ? { journal: true, frames: [], interval: 0 }
+    : media?.ready && !$("studio").hidden
+      ? media
+      : null;
+  $("timeline").classList.toggle("journal", journal);
+  rail.setAttribute("aria-label", journal ? "Chọn mốc thời gian" : "Tua video");
+  const lane = $("recordLaneName");
+  const mode = journal ? quality : "video";
+  if (lane.dataset.mode !== mode) {
+    lane.dataset.mode = mode;
+    lane.innerHTML =
+      mode === "audio"
+        ? icon("headphones") + "Âm thanh"
+        : mode === "none"
+          ? icon("database") + "Dữ liệu"
+          : icon("video") + "Đoạn ghi";
+    icons();
+  }
+  $("timeline").hidden = !timelineMedia;
+  $("navigator").hidden = !timelineMedia;
+  $("limitLabel").hidden = !timelineMedia;
+
+  $("room").textContent = currentLive(id)?.roomId
+    ? "Phòng " + currentLive(id).roomId
+    : "Chi tiết phiên";
+  chapterKey = "";
+  if (rail.dataset.session !== id) {
+    dragging = null;
+    hoverX = null;
+    $("guide").hidden = $("hoverTime").hidden = true;
+    rail.classList.remove("dragging");
+    $("zoom").value = 1;
+    $("scroll").scrollLeft = 0;
+    rail.dataset.session = id;
+  }
+}
+// Media time is continuous in HLS. The visual axis includes missing footage.
+let elapsedMs = 0,
+  clips = [],
+  gaps = [],
+  allEvents = [],
+  allRows = [];
+function buildAxis() {
+  let skipped = 0;
+  gaps = [];
+  for (const [i, p] of parts.entries()) {
+    const prev = parts[i - 1];
+    const gap = prev ? Math.max(0, p.start - prev.start - prev.length) : 0;
+    if (gap)
+      gaps.push({ start: p.offset + skipped, end: p.offset + skipped + gap });
+    skipped += gap;
+    p.elapsed = p.offset + skipped;
+  }
+}
+function axisTime(ms) {
+  const p = partAt(ms);
+  return p ? p.elapsed + ms - p.offset : ms;
+}
+function mediaTime(axis) {
+  if (!parts.length) return axis;
+  const p = parts.findLast((p) => p.elapsed <= axis);
+  if (!p || (p !== parts.at(-1) && axis >= p.elapsed + p.length)) return null;
+  return p.offset + axis - p.elapsed;
+}
+function axisClock(axis) {
+  return clockFormat.format(wallTime(origin) + axis);
+}
+function chapterIndex(ms) {
+  const p = partAt(ms);
+  if (!p)
+    return Math.min(
+      Math.max(0, clips.length - 1),
+      Math.floor(ms / chapterMs()),
+    );
+  return (
+    p.clipIndex +
+    Math.floor(Math.min(p.length - 1, ms - p.offset) / chapterMs())
+  );
+}
+function buildClips(length) {
+  clips = [];
+  for (const p of parts.length ? parts : [{ offset: 0, length, elapsed: 0 }]) {
+    p.clipIndex = clips.length;
+    for (let local = 0; local < p.length; local += chapterMs()) {
+      clips.push({
+        offset: p.offset + local,
+        elapsed: p.elapsed + local,
+        length: Math.min(chapterMs(), p.length - local),
+        cut: local > 0,
+      });
+    }
+  }
+}
+function recordingLane(width) {
+  $("joinKey").hidden = !gaps.length;
+  $("joinKey").textContent = gaps.length + " khoảng trống";
+  const pct = (ms) => (100 * ms) / elapsedMs;
+  const runs = [];
+  for (const [i, p] of parts.entries()) {
+    const last = runs.at(-1);
+    if (last && p.elapsed === last.elapsed + last.length) {
+      last.length += p.length;
+      last.last = i + 1;
+    } else runs.push({ ...p, first: i + 1, last: i + 1 });
+  }
+  if (!runs.length)
+    runs.push({ elapsed: 0, length: spanMs, first: 1, last: 1 });
+  const blocks = runs.map((r) => {
+    const label =
+      r.first === r.last ? "Lần " + r.first : "Lần " + r.first + "–" + r.last;
+    return `<span class="run" style="left:${pct(r.elapsed)}%;width:${pct(r.length)}%">${viewMode === "sources" && (r.length * width) / elapsedMs > 68 ? label : ""}</span>`;
+  });
+  for (const [i, c] of clips.entries()) {
+    const available = (width * c.length) / elapsedMs;
+    const label =
+      available >= 24 && viewMode === "chapters"
+        ? (available > 72 ? "Đoạn " : "") + String(i + 1).padStart(2, "0")
+        : "";
+    blocks.push(
+      `<span class="clipLabel${c.cut ? " cut" : ""}" style="left:${pct(c.elapsed)}%;width:${pct(c.length)}%">${label}</span>`,
+    );
+  }
+  return `<div class="recordLane">${blocks.join("")}</div>`;
+}
+
+function drawTimeline() {
+  if (!timelineMedia) return;
+  const zoom = Number($("zoom").value);
+  rail.style.width = zoom * 100 + "%";
+  spanMs = Math.max(
+    1000,
+    !timelineMedia.journal &&
+      Number.isFinite(video.duration) &&
+      video.duration > 0
+      ? video.duration * 1000
+      : duration - origin,
+  );
+  elapsedMs = axisTime(spanMs);
+  buildClips(spanMs);
+  chapters();
+  const width = rail.clientWidth || 500 * zoom;
+  const pct = (ms) => (100 * ms) / elapsedMs;
+  $("fit").querySelector("span").textContent = zoom + "×";
+  $("zoomIn").disabled = zoom === Number($("zoom").max);
+  $("zoomOut").disabled = zoom === 1;
+  const steps = [
+    1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400,
+  ];
+  const tick =
+    (steps.find((step) => (step * 1000 * width) / elapsedMs >= 84) ??
+      steps.at(-1)) * 1000;
+  rail.style.setProperty("--tick", pct(tick / 5) + "%");
+  let ruler = "";
+  for (let ms = 0; ms < elapsedMs; ms += tick) {
+    if (((elapsedMs - ms) * width) / elapsedMs < 65) break;
+    ruler += `<span style="left:${pct(ms)}%">${axisClock(ms)}</span>`;
+  }
+  const { interval, frames } = timelineMedia;
+  const selected = [];
+  for (const f of frames) {
+    const mediaMs = f.ms ?? parseInt(f.slice(6), 10) * interval * 1000;
+    const ms = axisTime(mediaMs);
+    const part = partAt(mediaMs);
+    if (
+      ms >= elapsedMs ||
+      (selected.length &&
+        selected.at(-1).part === part &&
+        ms - selected.at(-1).ms < (48 * elapsedMs) / width)
+    )
+      continue;
+    selected.push({
+      ms,
+      part,
+      url: "/media/" + (f.id || id) + "/" + (f.file || f),
+    });
+  }
+  const images = selected
+    .map(({ ms, part, url }, i) => {
+      const end = Math.min(
+        selected[i + 1]?.ms ?? elapsedMs,
+        part ? part.elapsed + part.length : elapsedMs,
+      );
+      return `<img loading="lazy" draggable="false" alt="" src="${url}" style="left:${pct(ms)}%;width:${pct(end - ms)}%">`;
+    })
+    .join("");
+  const count = Math.max(
+    1,
+    Math.min(Math.ceil(elapsedMs / 1000), Math.floor(width / 5)),
+  );
+  binMs = elapsedMs / count;
+  buckets = Array.from({ length: count }, () => [0, 0, 0, 0, 0, 0]);
+  for (const e of allEvents) {
+    const at = axisTime(e.ms - origin);
+    const bin = buckets[at === elapsedMs ? count - 1 : Math.floor(at / binMs)];
+    if (!bin) continue;
+    const lane = ["chat", "like", "gift"].indexOf(e.type);
+    if (lane === 2) {
+      bin[4] += e.coins ?? 0;
+      if (e.coins == null) bin[5] += e.repeatCount;
+    }
+    bin[lane < 0 ? 3 : lane] += lane === 1 ? (e.likes ?? 1) : 1;
+  }
+  const graphs = ["#62bbff", "#fb78a6", "#ffc56e", "#a79afa"].map(
+    (color, index) => {
+      const max = Math.max(1, ...buckets.map((bin) => bin[index]));
+      return (
+        `<div class="bars" style="color:${color}">` +
+        buckets
+          .map(
+            (bin) =>
+              `<i style="height:${bin[index] ? Math.max(9, (100 * bin[index]) / max) : 0}%"></i>`,
+          )
+          .join("") +
+        "</div>"
+      );
+    },
+  );
+  $("layers").innerHTML = `<div class="ruler">${ruler}</div>
+    ${recordingLane(width)}
+    <div class="film">${images || "Không có ảnh"}</div>
+    <div class="songs">${songLane()}</div>${graphs.join("")}`;
+  for (const gap of gaps) {
+    const blank = document.createElement("i");
+    blank.className = "noVideo";
+    blank.style.left = pct(gap.start) + "%";
+    blank.style.width = pct(gap.end - gap.start) + "%";
+    $("layers").append(blank);
+  }
+  syncScroll();
+  paintRange();
+  rail.setAttribute("aria-valuemax", spanMs / 1000);
+  moveNeedle();
+}
+let dragging = null,
+  hoverX = null,
+  animation = 0;
+const viewport = $("scroll");
+let rangeMode = false,
+  selecting = false,
+  anchor = 0,
+  draftRange = null,
+  statsRange = null;
+let statsStart = 0,
+  statsSpan = 0;
+function pointerAxis(x) {
+  const rect = rail.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (x - rect.left) / rect.width)) * elapsedMs;
+}
+function rangeModeOn(value) {
+  rangeMode = value;
+  $("rangeMode").setAttribute("aria-pressed", String(value));
+  rail.classList.toggle("rangeMode", value);
+}
+// Prefix sums let both drag handles move without scanning the live on each pointer event.
+let interactionIndex = [];
+function indexInteractions() {
+  let chats = 0,
+    coins = 0,
+    unknown = 0;
+  interactionIndex = allEvents.map((e) => {
+    if (e.type === "chat") chats++;
+    if (e.type === "gift") {
+      if (e.coins == null) unknown += e.repeatCount;
+      else coins += e.coins;
+    }
+    return { at: axisTime(e.ms - origin), chats, coins, unknown };
+  });
+}
+function totalsBefore(at) {
+  let lo = 0,
+    hi = interactionIndex.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (interactionIndex[mid].at < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return { events: lo, ...interactionIndex[lo - 1] };
+}
+const minuteFormat = new Intl.NumberFormat("vi-VN", {
+  maximumFractionDigits: 1,
+});
+function paintRange() {
+  const region = draftRange || statsRange;
+  $("region").hidden = !region;
+  $("rangeSummary").hidden = !region && !rangeMode;
+  $("rangeHint").hidden = !!region;
+  $("rangeTotals").hidden = !region;
+  $("clearRange").hidden = !region;
+  if (!region) return;
+  const [from, to] = region;
+  const missing = gaps.reduce(
+    (n, g) => n + Math.max(0, Math.min(to, g.end) - Math.max(from, g.start)),
+    0,
+  );
+  $("region").style.left = (100 * from) / elapsedMs + "%";
+  $("region").style.width = (100 * (to - from)) / elapsedMs + "%";
+  const minutes = Math.max(0, to - from - missing) / 60000;
+  const start = totalsBefore(from),
+    end = totalsBefore(to);
+  setText(
+    $("rangeLabel"),
+    (minutes > 0 && minutes < 0.05 ? "< 0,1" : minuteFormat.format(minutes)) +
+      " phút",
+  );
+  $("rangeLabel").title = timelineMedia.journal
+    ? "Thời lượng ghi"
+    : "Thời lượng có video";
+  setText($("rangeEvents"), fmt(end.events - start.events) + " tương tác");
+  setText(
+    $("rangeChats"),
+    fmt((end.chats ?? 0) - (start.chats ?? 0)) + " bình luận",
+  );
+  setText(
+    $("rangeCoins"),
+    coinText(
+      (end.coins ?? 0) - (start.coins ?? 0),
+      (end.unknown ?? 0) - (start.unknown ?? 0),
+    ),
+  );
+}
+function commitRange(range) {
+  draftRange = null;
+  statsRange = range && range[1] - range[0] >= 1 ? range.map(Math.round) : null;
+  rangeModeOn(false);
+  paintRange();
+  period = statsRange ? "range" : "all";
+  if (statsRange) $("limitFeed").checked = false;
+  $("events").scrollTop = 0;
+  shown = 80;
+  render(allRows);
+  saveRoute();
+}
+$("rangeMode").onclick = () => {
+  rangeModeOn(!rangeMode);
+  paintRange();
+};
+$("clearRange").onclick = () => commitRange(null);
+rail.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") commitRange(null);
+});
+const scrollBar = $("xScroll"),
+  scrollThumb = $("xThumb");
+function syncScroll() {
+  const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+  const width = Math.min(
+    scrollBar.clientWidth,
+    Math.max(
+      30,
+      (scrollBar.clientWidth * viewport.clientWidth) /
+        (viewport.scrollWidth || 1),
+    ),
+  );
+  scrollThumb.style.width = width + "px";
+  scrollThumb.style.left =
+    (max ? (viewport.scrollLeft / max) * (scrollBar.clientWidth - width) : 0) +
+    "px";
+  scrollBar.setAttribute("aria-valuemax", max);
+  scrollBar.setAttribute("aria-valuenow", Math.round(viewport.scrollLeft));
+}
+let scrollGrab = 0;
+function dragScrollbar(e) {
+  if (!scrollBar.hasPointerCapture(e.pointerId)) return;
+  const width = scrollBar.clientWidth - scrollThumb.offsetWidth;
+  if (width <= 0) return;
+  viewport.scrollLeft =
+    ((e.clientX - scrollBar.getBoundingClientRect().left - scrollGrab) /
+      width) *
+    (viewport.scrollWidth - viewport.clientWidth);
+}
+scrollBar.onpointerdown = (e) => {
+  if (e.button !== 0) return;
+  scrollGrab =
+    e.target === scrollThumb
+      ? e.clientX - scrollThumb.getBoundingClientRect().left
+      : scrollThumb.offsetWidth / 2;
+  scrollBar.setPointerCapture(e.pointerId);
+  dragScrollbar(e);
+};
+scrollBar.onpointermove = dragScrollbar;
+scrollBar.onkeydown = (e) => {
+  const delta = {
+    ArrowLeft: -60,
+    ArrowRight: 60,
+    Home: -viewport.scrollWidth,
+    End: viewport.scrollWidth,
+    PageDown: viewport.clientWidth,
+    PageUp: -viewport.clientWidth,
+  }[e.key];
+  if (delta !== undefined) {
+    e.preventDefault();
+    viewport.scrollLeft += delta;
+  }
+};
+
+function inspect(ms) {
+  const index = Math.min(buckets.length - 1, Math.floor(axisTime(ms) / binMs));
+  const [chat, likes, gift, other, coins, unknown] = buckets[index];
+  const song = songAt(ms);
+  const chapter = chapterIndex(Math.min(ms, spanMs - 1)) + 1;
+  const source = Math.max(1, parts.indexOf(partAt(ms)) + 1);
+  const html =
+    `<strong>Đoạn ${chapter} · Lần ghi ${source}</strong>
+    <time>${axisClock(index * binMs)} – ${axisClock((index + 1) * binMs)}</time>
+    <span>${fmt(chat)} bình luận</span><span>${fmt(likes)} tim</span>
+    <span>${fmt(gift)} lượt quà · ${coinText(coins, unknown)}</span><span>${fmt(other)} khác</span>` +
+    (song
+      ? '<span class="timelineSong">' + esc(songText(song)) + "</span>"
+      : "");
+  if ($("inspect").dataset.key !== html) {
+    $("inspect").dataset.key = html;
+    $("inspect").innerHTML = html;
+  }
+}
+function reveal(ms, center = false) {
+  const x = (rail.clientWidth * axisTime(ms)) / elapsedMs;
+  const left = viewport.scrollLeft,
+    w = viewport.clientWidth;
+  if (center || x < left || x > left + w - 1)
+    viewport.scrollLeft = x - w * (center ? 0.5 : 0.16);
+}
+function paint(ms) {
+  const fraction = Math.min(1, Math.max(0, axisTime(ms) / elapsedMs));
+  $("needle").style.left =
+    "clamp(1px," + fraction * 100 + "%,calc(100% - 1px))";
+  const text = time(ms);
+  setText($("position"), text + " / " + time(spanMs));
+  rail.setAttribute("aria-valuenow", Math.round(ms) / 1000);
+  rail.setAttribute("aria-valuetext", text);
+  if (hoverX === null) inspect(ms);
+}
+function moveNeedle() {
+  if (!timelineMedia || dragging !== null) return;
+  const ms = Math.min(cursorSeconds() * 1000, spanMs);
+  updateChapter(ms);
+  if ($("limitFeed").checked && feedIndex !== chapterIndex(ms))
+    $("limitFeed").onchange();
+  paint(ms);
+  if (!video.paused && hoverX === null) reveal(ms);
+}
+function animateNeedle() {
+  if (!timelineMedia || video.paused) return;
+  if (dragging === null && !video.seeking) {
+    const x =
+      (axisTime(video.currentTime * 1000) / elapsedMs) * rail.clientWidth;
+    $("needle").style.left =
+      Math.max(1, Math.min(rail.clientWidth - 1, x)) + "px";
+  }
+  animation = requestAnimationFrame(animateNeedle);
+}
+video.addEventListener("playing", () => {
+  cancelAnimationFrame(animation);
+  animateNeedle();
+});
+function preview(clientX) {
+  if (!timelineMedia) return;
+  hoverX = clientX;
+  const rect = rail.getBoundingClientRect();
+  if (!rect.width) return 0;
+  const x = Math.min(rect.width, Math.max(0, clientX - rect.left));
+  const axis = (x / rect.width) * elapsedMs;
+  const ms = mediaTime(axis);
+  const gap = gaps.find((g) => axis >= g.start && axis < g.end);
+  if (dragging !== null && selecting) {
+    draftRange = [Math.min(anchor, axis), Math.max(anchor, axis)];
+    paintRange();
+  } else if (dragging !== null && ms !== null) paint(ms);
+  $("guide").hidden = dragging !== null && !selecting && ms !== null;
+  $("guide").style.left = x + "px";
+  const tip = $("hoverTime");
+  tip.hidden = false;
+  const track = ms === null ? null : songAt(ms);
+  tip.style.maxWidth = Math.max(1, viewport.clientWidth - 6) + "px";
+  tip.textContent =
+    axisClock(axis) +
+    (gap
+      ? " · Trống " + time(gap.end - gap.start)
+      : track
+        ? " · " + songText(track)
+        : "");
+  const half = tip.offsetWidth / 2 + 2;
+  tip.style.left =
+    Math.min(
+      viewport.scrollLeft + viewport.clientWidth - half,
+      Math.max(viewport.scrollLeft + half, x),
+    ) + "px";
+  if (gap) {
+    $("inspect").dataset.key = "";
+    $("inspect").textContent =
+      "Không có video · " + axisClock(gap.start) + " – " + axisClock(gap.end);
+  } else if (ms !== null) inspect(ms);
+  return ms;
+}
+function clearPreview() {
+  hoverX = null;
+  $("guide").hidden = $("hoverTime").hidden = true;
+  moveNeedle();
+}
+rail.onpointerdown = (e) => {
+  if (!e.isPrimary || e.button !== 0 || dragging !== null) return;
+  dragging = e.pointerId;
+  rail.setPointerCapture(dragging);
+  selecting = rangeMode || e.shiftKey;
+  anchor = pointerAxis(e.clientX);
+  rail.classList.add("dragging");
+  preview(e.clientX);
+};
+rail.onpointermove = (e) => {
+  if (e.isPrimary && (dragging === null || dragging === e.pointerId))
+    preview(e.clientX);
+};
+rail.onpointerup = (e) => {
+  if (e.pointerId !== dragging) return;
+  const ms = preview(e.clientX);
+  dragging = null;
+  rail.classList.remove("dragging");
+  if (selecting) commitRange(draftRange);
+  else if (ms != null) seek(ms / 1000);
+  selecting = false;
+  clearPreview();
+};
+rail.onlostpointercapture = rail.onpointercancel = (e) => {
+  if (e.pointerId !== dragging) return;
+  dragging = null;
+  draftRange = null;
+  selecting = false;
+  paintRange();
+  rail.classList.remove("dragging");
+  clearPreview();
+};
+rail.onpointerleave = () => {
+  if (dragging === null) clearPreview();
+};
+viewport.onscroll = () => {
+  syncScroll();
+  if (hoverX !== null) preview(hoverX);
+};
+rail.onkeydown = (e) => {
+  const step = e.shiftKey ? 10 : 1;
+  const target = {
+    ArrowLeft: cursorSeconds() - step,
+    ArrowRight: cursorSeconds() + step,
+    ArrowDown: cursorSeconds() - step,
+    ArrowUp: cursorSeconds() + step,
+    Home: 0,
+    End: spanMs / 1000,
+  }[e.key];
+  if (target !== undefined) {
+    e.preventDefault();
+    clearPreview();
+    seek(target);
+  }
+};
+function zoomTo(level) {
+  $("zoom").value = level;
+  drawTimeline();
+  reveal(cursorSeconds() * 1000, true);
+  saveRoute();
+}
+$("zoom").oninput = () => zoomTo($("zoom").value);
+$("zoomIn").onclick = () => zoomTo(Number($("zoom").value) + 1);
+$("zoomOut").onclick = () => zoomTo(Number($("zoom").value) - 1);
+$("fit").onclick = () => zoomTo(1);
+video.addEventListener("timeupdate", () => {
+  moveNeedle();
+  if (
+    timelineMedia &&
+    video.readyState &&
+    Math.floor(video.currentTime) !== lastSavedSecond
+  )
+    saveRoute();
+});
+for (const event of ["seeking", "seeked", "pause"])
+  video.addEventListener(event, () => {
+    if (!timelineMedia || !video.readyState || switching) return;
+    if (event !== "pause") reveal(video.currentTime * 1000);
+    moveNeedle();
+    saveRoute();
+  });
+video.addEventListener("durationchange", drawTimeline);
+new ResizeObserver(() => {
+  if (!timelineMedia) return;
+  drawTimeline();
+  reveal(cursorSeconds() * 1000);
+}).observe(viewport);
+
+// Page changes get a history entry. Scrubbing, zoom and filters update it in place.
+let routing = false,
+  routeVersion = 0,
+  lastSavedSecond = -1;
+function saveRoute(push = false) {
+  if (routing || switching) return;
+  const params = new URLSearchParams();
+  const put = (key, value, initial = "") => {
+    if (value !== initial) params.set(key, value);
+  };
+  put("user", channelFilter);
+  put("q", $("lookup").value);
+  put("kind", $("kind").value, "all");
+  put("order", $("order").value, "new");
+  const reviewing = !$("panel").hidden && id;
+  if (reviewing) {
+    params.set("live", id);
+    put("view", viewMode, "chapters");
+    put("search", $("search").value);
+    put("filter", $("filter").value);
+    put("metric", $("metric").value, "0");
+    put("trendStep", $("trendStep").value, "0");
+    put("period", period, statsRange ? "range" : "all");
+    if (timelineMedia) {
+      put("zoom", $("zoom").value, "1");
+      if ($("limitFeed").checked) params.set("segment", "1");
+      if (statsRange) params.set("range", statsRange.join("-"));
+      if ($("music").open) params.set("music", "1");
+      const at = cursorSeconds();
+      if (at > 0) params.set("t", String(Math.round(at * 1000) / 1000));
+      lastSavedSecond = Math.floor(at);
+    }
+  }
+  document.title =
+    (reviewing ? "@" + name(id) : "Thư viện") + " · LiveRecorder";
+  const url = location.pathname + (params.size ? "?" + params : "");
+  if (url !== location.pathname + location.search)
+    window.history[push ? "pushState" : "replaceState"](null, "", url);
+}
+function readSelect(field, params) {
+  const el = $(field);
+  el.value = params.get(field) ?? el.options[0].value;
+  if (el.selectedIndex === -1) el.selectedIndex = 0;
+}
+async function restoreRoute() {
+  const version = ++routeVersion;
+  routing = true;
+  modal.close();
+  $("music").close();
+  const params = new URLSearchParams(location.search);
+  channelFilter = params.get("user") || "";
+  $("lookup").value = params.get("q") || "";
+  for (const field of ["kind", "order"]) readSelect(field, params);
+  const key = params.get("live");
+  const target =
+    key === demo
+      ? demo
+      : state.sessions.find((s) => sourcesOf(s).some((p) => p.id === key))?.id;
+  if (target) {
+    await selectSession(target, params);
+    if (version !== routeVersion || $("panel").hidden) {
+      if (version === routeVersion) routing = false;
+      return;
+    }
+    if (!$("panel").hidden && timelineMedia) {
+      $("zoom").value = String(
+        Math.min(24, Math.max(1, parseInt(params.get("zoom"), 10) || 1)),
+      );
+      drawTimeline();
+      const range = params.get("range")?.split("-").map(Number);
+      if (
+        range?.length === 2 &&
+        range[0] >= 0 &&
+        range[1] > range[0] &&
+        range[1] <= elapsedMs + 1
+      ) {
+        commitRange(range);
+        if (params.get("segment") === "1") {
+          $("limitFeed").checked = true;
+          feed();
+        }
+      }
+      const at = Number(params.get("t"));
+      if (Number.isFinite(at) && at > 0) seek(at);
+      if (params.has("music") && music) openMusic();
+    }
+    if (params.has("period")) changePeriod(params.get("period"));
+  } else {
+    showLibrary();
+    if (key)
+      $("warning").textContent = "Không tìm thấy phiên. Kiểm tra ổ lưu trữ.";
+  }
+  routing = false;
+  saveRoute();
+}
+window.addEventListener("popstate", restoreRoute);
+window.addEventListener("pagehide", () => saveRoute());
+for (const field of [
+  "lookup",
+  "kind",
+  "order",
+  "filter",
+  "search",
+  "limitFeed",
+  "metric",
+  "trendStep",
+])
+  $(field).addEventListener("input", () => saveRoute());
+
+const initialKey = new URLSearchParams(location.search).get("live");
+if (initialKey) showLoadingDesk(initialKey);
 await refresh();
+await restoreRoute();
 setInterval(refresh, 4000);

@@ -57,8 +57,11 @@ try {
   await page.route("**/data?*", (r) =>
     r.fulfill({
       json: {
-        rows: [{ ms: 0, type: "start", at: "2026-12-14T20:00:00Z" }],
-        media: { frames, interval: 30, ready: false },
+        rows: [
+          { ms: 0, type: "start", at: "2026-12-14T20:00:00Z" },
+          { ms: 390000, type: "sample" },
+        ],
+        media: { frames, interval: 30, ready: true },
         available: ["video.mkv"],
       },
     }),
@@ -93,27 +96,21 @@ try {
   await page.waitForSelector('.channel img[src$="b.jpg"]');
   assert.equal(await page.evaluate(() => images[1].isConnected), true);
   await page.click(".screen");
-  await page.waitForSelector("#frames img");
-  await page.evaluate(() => {
-    window.framesBefore = [...document.querySelectorAll("#frames img")];
-    const strip = document.querySelector("#frames");
-    strip.scrollLeft = 230;
-    window.positionBefore = strip.scrollLeft;
-  });
+  await page.waitForSelector(".film img");
+  assert.equal(await page.locator("#frames, #extras").count(), 0);
+  await page.click("#zoomIn");
+  await page.locator("#xScroll").press("End");
+  const scroll = await page.locator("#scroll").evaluate((el) => el.scrollLeft);
+  assert.ok(scroll > 0);
   frames.push("frame-000012.jpg");
   await page.evaluate(() => window.poll());
-  assert.equal(await page.locator("#frames img").count(), 13);
+  assert.equal(await page.locator(".film img").count(), 13);
   assert.equal(
-    await page.evaluate(
-      () =>
-        framesBefore.every((img) => img.isConnected) &&
-        positionBefore > 0 &&
-        positionBefore === document.querySelector("#frames").scrollLeft,
-    ),
-    true,
+    await page.locator("#scroll").evaluate((el) => el.scrollLeft),
+    scroll,
   );
   console.log(
-    "Stable previews, delayed image replacement and filmstrip scroll passed",
+    "Stable previews, delayed replacement and timeline frame refresh passed",
   );
 } finally {
   await browser.close();

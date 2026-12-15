@@ -1,3 +1,4 @@
+import { connection, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
 import { interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions } from "./storage.js";
@@ -47,9 +48,12 @@ async function describe(id, { dir, disk }) {
   const info = await stat(join(dir, "events.jsonl")).catch(() => null);
   const size =
     (await stat(join(dir, "video.mkv")).catch(() => null))?.size ??
-    (await stat(join(dir, "audio.m4a")).catch(() => null))?.size ?? 0;
+    (await stat(join(dir, "audio.m4a")).catch(() => null))?.size ??
+    0;
   const key = [
+    dir,
     info?.mtimeMs,
+    (await stat(join(dir, "media", "play.m3u8")).catch(() => null))?.mtimeMs,
     size,
     job?.stopping,
     !!job,
@@ -82,6 +86,9 @@ async function describe(id, { dir, disk }) {
   const recorded = quality === "none" ? last.connected : size;
   const item = {
     quality,
+    playMs: (await playlist(dir, id)).ms,
+    roomId: await connection(dir).catch(() => null),
+    video: existsSync(join(dir, "video.mkv")),
     id,
     disk,
     size,
@@ -189,7 +196,8 @@ const server = createServer(async (req, res) => {
       if (path === "/music") {
         const id = url.searchParams.get("id");
         const start = parseStart(url.searchParams.get("start"));
-        if (start === null) return send({ error: "Mốc video không hợp lệ" }, 400);
+        if (start === null)
+          return send({ error: "Mốc video không hợp lệ" }, 400);
         const dir = indexSessions().get(id)?.dir;
         if (!dir || !existsSync(join(dir, "video.mkv")))
           return send({ error: "Không tìm thấy video" }, 404);
@@ -199,7 +207,14 @@ const server = createServer(async (req, res) => {
         try {
           return send({ track: await findMusic(dir, start) });
         } catch (error) {
-          return send({ error: error.code ? "Không đọc hoặc lưu được dữ liệu nhạc" : error.message }, 502);
+          return send(
+            {
+              error: error.code
+                ? "Không đọc hoặc lưu được dữ liệu nhạc"
+                : error.message,
+            },
+            502,
+          );
         } finally {
           scanning.delete(id);
         }
@@ -301,21 +316,46 @@ const server = createServer(async (req, res) => {
       });
       return send({ id });
     }
-    if (path === "/sessions" || path === "/data" || path === "/download") {
+    if (
+      path === "/sessions" ||
+      path === "/live.m3u8" ||
+      path === "/data" ||
+      path === "/download"
+    ) {
       const index = indexSessions();
       const ids = [...index.keys()].sort((a, b) =>
         b.slice(b.indexOf("-")).localeCompare(a.slice(a.indexOf("-"))),
       );
-      if (path === "/sessions") {
+      if (path === "/sessions" || path === "/live.m3u8") {
         const sessions = await Promise.all(
           ids.map((id) => describe(id, index.get(id))),
         );
+        const grouped = lives(sessions, jobs);
+        if (path === "/live.m3u8") {
+          const group = grouped.find(
+            (s) => s.id === url.searchParams.get("id"),
+          );
+          if (!group) return send({}, 404);
+          const playable = group.sources.filter(
+            (s) => s.id !== group.activeId || s.playMs,
+          );
+          const parts = await Promise.all(
+            playable.map((s) => playlist(index.get(s.id).dir, s.id)),
+          );
+          if (!parts.length || parts.some((p) => !p.ms)) return send({}, 409);
+          res.writeHead(200, {
+            "Content-Type": "application/vnd.apple.mpegurl",
+            "Cache-Control": "no-store",
+          });
+          return res.end(continuous(parts, !!group.activeId));
+        }
         return send({
           ids,
           supportsQuality: true,
           active: [...jobs.keys()],
           storage: storage(),
           sessions,
+          lives: grouped,
         });
       }
       const id = url.searchParams.get("id");
@@ -336,8 +376,14 @@ const server = createServer(async (req, res) => {
       const raw = available.includes("events.jsonl")
         ? await readFile(join(dir, "events.jsonl"), "utf8")
         : "";
-      const rows = raw.split("\n").slice(0, -1).map((line) => JSON.parse(line));
-      if (available.includes("interactions.jsonl") && !rows.some((r) => r.profile?.avatarUrl))
+      const rows = raw
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line));
+      if (
+        available.includes("interactions.jsonl") &&
+        !rows.some((r) => r.profile?.avatarUrl)
+      )
         await restoreAvatars(dir, rows).catch(() => {});
       const mediaDir = join(dir, "media");
       const entries = await readdir(mediaDir).catch(() => []);
@@ -347,8 +393,10 @@ const server = createServer(async (req, res) => {
       return send({
         media: {
           interval,
-          music: available.includes("video.mkv") && !jobs.has(id)
-            ? await musicData(dir) : null,
+          music:
+            available.includes("video.mkv") && !jobs.has(id)
+              ? await musicData(dir)
+              : null,
           ready: entries.includes("play.m3u8"),
           frames: entries.filter((f) => /^frame-\d{6,}\.jpg$/.test(f)).sort(),
           busy: preparing.has(id),
@@ -362,6 +410,8 @@ const server = createServer(async (req, res) => {
       "/": "public/index.html",
       "/hls.js": "node_modules/hls.js/dist/hls.min.js",
       "/app.js": "public/app.js",
+      "/gifts.js": "public/gifts.js",
+      "/gift-prices.js": "public/gift-prices.js",
       "/style.css": "public/style.css",
       "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
     }[path];

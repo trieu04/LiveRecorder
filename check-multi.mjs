@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 const root = await mkdtemp(join(tmpdir(), "lr-multi-"));
 for (const file of [
   "web.js",
+  "music.js",
+  "cuts.js",
   "media.js",
   "storage.js",
   "package.json",
@@ -81,6 +83,9 @@ try {
     await p.inputValue("#accounts"),
     "https://www.tiktok.com/@Test1/live",
   );
+  await p.fill("#accounts", "@test1\nhttps://www.tiktok.com/@Test1/live");
+  assert.equal(await p.innerText("#channelCount"),"1 kênh");
+  assert.ok(await p.locator("#recent option[value=test2]").isDisabled());
   await p.fill("#accounts", "@other");
   await p.selectOption("#recent", "test1");
   assert.equal(await p.inputValue("#accounts"), "@other\n@test1");
@@ -131,11 +136,12 @@ try {
   assert.equal(denied.status, 409);
   await p.click("#record");
   await p.fill("#accounts", "@stats");
-  await p.selectOption("#quality", "audio");
+  await p.check('input[value="audio"]');
   assert.ok(await p.isDisabled("#interval"));
+  await p.check('input[value="video"]');
   await p.selectOption("#quality", "sd");
   assert.ok(await p.isEnabled("#interval"));
-  await p.selectOption("#quality", "none");
+  await p.check('input[value="none"]');
   assert.ok(await p.isHidden("#interval"));
   await p.click("form button");
   const stats = p.locator(".channel").filter({ hasText: "@stats" });

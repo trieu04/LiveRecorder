@@ -1,0 +1,102 @@
+import { open, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+// Read only connection metadata, never infer the room from the account or date.
+export async function connection(dir) {
+  const file = await open(join(dir, "events.jsonl"), "r");
+  try {
+    const buffer = Buffer.alloc(65536);
+    const { bytesRead } = await file.read(buffer);
+    for (const line of buffer.toString("utf8", 0, bytesRead).split("\n")) {
+      if (!line.trim()) continue;
+      const row = JSON.parse(line);
+      if (row.type !== "connected") continue;
+      const value = row.roomId;
+      if (
+        (typeof value === "string" || Number.isSafeInteger(value)) &&
+        /^[1-9]\d*$/.test(value)
+      )
+        return String(value);
+      break;
+    }
+  } finally {
+    await file.close();
+  }
+  return null;
+}
+
+// Use the actual HLS segment lengths, excluding connection and shutdown time.
+export async function playlist(dir, id) {
+  const raw = await readFile(join(dir, "media", "play.m3u8"), "utf8").catch(
+    () => "",
+  );
+  let ms = 0,
+    target = 1;
+  const lines = [];
+  for (const [, seconds, file] of raw.matchAll(
+    /^#EXTINF:([\d.]+),[^\n]*\n(play\d+\.ts)\r?$/gm,
+  )) {
+    ms += Math.round(Number(seconds) * 1000);
+    target = Math.max(target, Math.ceil(Number(seconds)));
+    lines.push("#EXTINF:" + seconds + ",", "/media/" + id + "/" + file);
+  }
+  return { ms, target, lines };
+}
+
+export function continuous(parts, active) {
+  const lines = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:3",
+    "#EXT-X-TARGETDURATION:" + Math.max(10, ...parts.map((p) => p.target)),
+    "#EXT-X-MEDIA-SEQUENCE:0",
+    "#EXT-X-PLAYLIST-TYPE:" + (active ? "EVENT" : "VOD"),
+  ];
+  for (const [i, part] of parts.entries()) {
+    if (i) lines.push("#EXT-X-DISCONTINUITY");
+    for (const line of part.lines) lines.push(line);
+  }
+  if (!active) lines.push("#EXT-X-ENDLIST");
+  return lines.join("\n") + "\n";
+}
+
+export function lives(items, jobs) {
+  const groups = new Map();
+  for (const s of items) {
+    const key =
+      s.roomId && s.video && s.size
+        ? s.id.split("-")[0].toLowerCase() + ":" + s.roomId
+        : s.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  return Array.from(groups.values(), (sources) => {
+    sources.sort((a, b) =>
+      a.id
+        .slice(a.id.indexOf("-"))
+        .localeCompare(b.id.slice(b.id.indexOf("-"))),
+    );
+    const first = sources[0],
+      last = sources.at(-1);
+    const active = sources.find((s) => jobs.has(s.id));
+    const preview = [...sources].reverse().find((s) => s.thumb);
+    const peaks = sources.map((s) => s.viewers).filter(Number.isFinite);
+    return {
+      ...first,
+      sources,
+      activeId: active?.id,
+      status:
+        active?.status ??
+        (sources.some((s) => s.status === "partial") ? "partial" : last.status),
+      thumb: preview?.thumb,
+      thumbId: preview?.id,
+      hearts: last.hearts,
+      viewers: active
+        ? active.viewers
+        : peaks.length
+          ? Math.max(...peaks)
+          : null,
+      size: sources.reduce((n, s) => n + s.size, 0),
+      ms: sources.reduce((n, s) => n + (s.playMs || s.ms), 0),
+    };
+  }).sort((a, b) => b.started - a.started);
+}

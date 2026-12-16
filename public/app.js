@@ -1304,6 +1304,7 @@ function channelHTML(s) {
     <section><button data-open="${s.id}">@${name(s.id)}</button>
     <button class="end" data-stop="${s.id}" ${s.status === "saving" ? "disabled" : ""}>${icon("square")} Dừng</button></section>
     <div class="facts">${icon("users")}<span>${fmt(s.viewers)}</span> ${icon("heart")}<span>${fmt(s.hearts)}</span> <small>${s.quality === "none" ? "Chỉ dữ liệu" : bytes(s.size)}</small></div>
+    ${state.deadlines?.[s.activeId || s.id] ? '<small class="deadline">Dừng lúc ' + localTime(state.deadlines[s.activeId || s.id]) + "</small>" : ""}
     </article>`;
 }
 function updateChannel(el, s) {
@@ -1381,11 +1382,52 @@ $("users").onclick = (e) => {
   $("kind").value = "all";
   showLibrary();
 };
+function localTime(ms) {
+  return new Date(ms).toLocaleString("vi-VN", {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+}
+$("plans").onclick = async (e) => {
+  const button = e.target.closest("[data-cancel]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api("/cancel?id=" + encodeURIComponent(button.dataset.cancel), true);
+    await refresh();
+  } catch (err) {
+    button.disabled = false;
+    $("warning").textContent = err.message;
+  }
+};
 function library() {
   channelNav();
   const list = state.sessions.filter(
     (s) => !channelFilter || name(s.id).toLowerCase() === channelFilter,
   );
+  const plans = (state.plans || []).filter(
+    (p) => !channelFilter || p.name.toLowerCase() === channelFilter,
+  );
+  $("plans").hidden = !plans.length;
+  $("plans").innerHTML =
+    "<h2>Lịch ghi <em>" +
+    plans.length +
+    "</em></h2>" +
+    plans
+      .map((p) => {
+        const status =
+          p.start > Date.now()
+            ? "Từ " + localTime(p.start)
+            : {
+                waiting: "Chờ LIVE",
+                checking: "Đang kiểm tra",
+                retry: "Có lỗi · Thử lại sau 1 phút",
+                recording: "Đang ghi",
+              }[p.status];
+        return `<article>${icon(p.mode === "auto" ? "repeat" : "calendar-clock")}<div><b>@${p.name}</b> · ${p.mode === "auto" ? "Tự động" : "Hẹn giờ"}<small>${status}${p.end ? " · Đến " + localTime(p.end) : ""}</small></div>
+      <button class="border" data-cancel="${p.name}">${p.status === "recording" ? "Tắt tự ghi" : "Hủy lịch"}</button></article>`;
+      })
+      .join("");
   const running = list.filter((s) => state.active.includes(s.id));
   const past = list.filter((s) => !state.active.includes(s.id));
   $("running").textContent = running.length;
@@ -1603,66 +1645,133 @@ $("record").onclick = () => {
   }
   for (const radio of form.elements.mode) radio.onchange = updateMode;
   updateMode();
-  const recent = $("recent"),
-    input = $("accounts");
-  const seen = new Set();
+  const input = $("accounts");
+  const submit = form.querySelector('[type="submit"]');
+  const channels = new Map();
   const active = new Set(state.active.map((k) => name(k).toLowerCase()));
-  for (const k of state.ids) {
-    const channel = name(k),
-      key = channel.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const option = new Option(
-      "@" + channel + (active.has(key) ? " · Đang ghi" : ""),
-      channel,
-    );
-    option.disabled = active.has(key);
-    recent.add(option);
+  for (const plan of state.plans || []) active.add(plan.name.toLowerCase());
+  const favorites = new Set(
+    JSON.parse(localStorage.getItem("savedChannels") || "[]").filter((k) =>
+      /^[\w.]{1,64}$/.test(k),
+    ),
+  );
+  for (const channel of [
+    ...favorites,
+    ...(state.plans || []).map((p) => p.name),
+    ...state.ids.map(name),
+  ]) {
+    const key = channel.toLowerCase();
+    if (!channels.has(key)) channels.set(key, channel);
   }
-  if (!seen.size) {
-    recent.options[0].text = "Chưa có lịch sử ghi";
-    recent.disabled = true;
+  function renderChannels() {
+    const groups = [];
+    for (const saved of [true, false]) {
+      const entries = [...channels].filter(
+        ([key]) => favorites.has(key) === saved,
+      );
+      if (!entries.length) continue;
+      groups.push(
+        "<small>" +
+          (saved ? "Đã lưu" : "Gần đây") +
+          '</small><div class="channelChoices">' +
+          entries
+            .map(([key, channel]) => {
+              const busy = active.has(key);
+              const label = state.active.some(
+                (id) => name(id).toLowerCase() === key,
+              )
+                ? "Đang ghi"
+                : "Có lịch";
+              return `<div><button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>@${channel}${busy ? " · " + label : ""}</button>${saved ? `<button type="button" data-forget="${key}" aria-label="Bỏ lưu @${channel}">×</button>` : ""}</div>`;
+            })
+            .join("") +
+          "</div>",
+      );
+    }
+    $("quickChannels").innerHTML = groups.join("");
+    updateCount();
   }
+  const accountPattern =
+    /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?(\w[\w.]{0,63})(?:\/live\/?(?:\?.*)?)?$/;
   function accounts() {
     const unique = new Map();
     for (const line of input.value.split(/[\n,]+/)) {
       const value = line.trim();
       if (!value) continue;
-      const key =
-        value
-          .match(
-            /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]{1,64})(?:\/live\/?(?:\?.*)?)?$/,
-          )?.[1]
-          ?.toLowerCase() ?? value;
+      const key = value.match(accountPattern)?.[1]?.toLowerCase() ?? value;
       if (!unique.has(key)) unique.set(key, value);
     }
     return unique;
   }
   function updateCount() {
-    const n = accounts().size;
+    const selected = accounts();
+    const n = selected.size;
     $("channelCount").textContent = n + " kênh";
-    form.querySelector("button span").textContent =
-      n > 1 ? "Ghi " + n + " kênh" : "Bắt đầu ghi";
+    for (const b of $("quickChannels").querySelectorAll("[data-channel]"))
+      b.setAttribute("aria-pressed", selected.has(b.dataset.channel));
+    $("saveChannels").disabled = ![...selected.keys()].some(
+      (k) => !favorites.has(k),
+    );
+    submit.querySelector("span").textContent = {
+      now: n > 1 ? "Ghi " + n + " kênh" : "Bắt đầu ghi",
+      timer: "Đặt lịch ghi",
+      auto: "Bật tự ghi",
+    }[form.elements.when.value];
   }
   input.oninput = () => {
     $("err").textContent = "";
     updateCount();
   };
-  recent.onchange = () => {
-    const channel = recent.value;
-    if (!channel) return;
-    if (!accounts().has(channel.toLowerCase()))
-      input.value = [input.value.trimEnd(), "@" + channel]
-        .filter(Boolean)
-        .join("\n");
-    recent.value = "";
-    input.oninput();
-    input.focus();
-    input.scrollTop = input.scrollHeight;
+  function persist() {
+    localStorage.setItem("savedChannels", JSON.stringify([...favorites]));
+    renderChannels();
+  }
+  $("saveChannels").onclick = () => {
+    const selected = accounts();
+    if ([...selected.values()].some((v) => !accountPattern.test(v))) {
+      $("err").textContent = "Tên tài khoản không hợp lệ";
+      return;
+    }
+    for (const key of selected.keys()) {
+      favorites.add(key);
+      channels.set(key, key);
+    }
+    persist();
   };
+  $("quickChannels").onclick = (e) => {
+    const { channel, forget } = e.target.closest("button")?.dataset || {};
+    if (forget) {
+      favorites.delete(forget);
+      if (!state.ids.some((id) => name(id).toLowerCase() === forget))
+        channels.delete(forget);
+      persist();
+    }
+    if (!channel) return;
+    const selected = accounts();
+    if (!selected.delete(channel))
+      selected.set(channel, "@" + channels.get(channel));
+    input.value = [...selected.values()].join("\n");
+    input.oninput();
+  };
+  function timing() {
+    const mode = form.elements.when.value;
+    $("startField").hidden = $("startAt").disabled = mode !== "timer";
+    $("endField").hidden = $("endAt").disabled = !$("limitTime").checked;
+    $("timingHint").textContent = {
+      now: "Giữ terminal bộ ghi mở. Bạn có thể tắt máy chủ web.",
+      timer:
+        "Từ giờ đã chọn, kiểm tra mỗi phút và ghi phiên LIVE đầu tiên. Dùng giờ trên máy.",
+      auto: "Kiểm tra mỗi phút và ghi mỗi khi kênh lên LIVE. Chọn Dừng để tắt tự ghi.",
+    }[mode];
+    updateCount();
+  }
+  for (const radio of form.elements.when) radio.onchange = timing;
+  $("limitTime").onchange = timing;
+  renderChannels();
+  timing();
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = form.querySelector("button");
+    const btn = submit;
     if (btn.disabled) return;
     const mode = form.elements.mode.value;
     const selectedQuality = mode === "video" ? quality.value : mode;
@@ -1670,6 +1779,19 @@ $("record").onclick = () => {
       $("err").textContent =
         "Máy chủ chưa hỗ trợ chọn chất lượng. Khi các phiên đã kết thúc, hãy khởi động lại máy chủ và tải lại trang.";
       return;
+    }
+    if (!state.plans) {
+      $("err").textContent =
+        "Máy chủ chưa hỗ trợ bộ ghi riêng. Chờ các phiên cũ kết thúc, chạy lại pnpm run web rồi tải lại trang.";
+      return;
+    }
+    const timingParams = new URLSearchParams({
+      when: form.elements.when.value,
+    });
+    for (const key of ["start", "end"]) {
+      const field = $(key + "At");
+      if (!field.disabled)
+        timingParams.set(key, new Date(field.value).getTime());
     }
     const channels = [...accounts().values()];
     if (!channels.length) {
@@ -1691,7 +1813,9 @@ $("record").onclick = () => {
               "&interval=" +
               interval +
               "&quality=" +
-              selectedQuality,
+              selectedQuality +
+              "&" +
+              timingParams,
             true,
           );
         } catch (err) {
@@ -1745,9 +1869,14 @@ async function refresh() {
     }
     state = next;
     if (!switching) $("warning").textContent = "";
-    $("status").textContent = state.active.length
-      ? state.active.length + " đang ghi"
-      : "Sẵn sàng";
+    $("recorderNotice").hidden = state.recorderOnline !== false;
+    $("status").classList.toggle("offline", state.recorderOnline === false);
+    $("status").textContent =
+      state.recorderOnline === false
+        ? "Bộ ghi đang tắt"
+        : state.active.length
+          ? state.active.length + " đang ghi"
+          : "Sẵn sàng";
     if (!$("library").hidden) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
     } else if (

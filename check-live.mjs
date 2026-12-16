@@ -17,6 +17,7 @@ const root = await mkdtemp(join(tmpdir(), "lr-live-"));
 let server, browser;
 try {
   for (const file of [
+    "manager.js",
     "web.js",
     "cuts.js",
     "media.js",

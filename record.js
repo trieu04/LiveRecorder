@@ -77,7 +77,8 @@ function startMedia() {
     log("mediaError");
   });
 }
-for (const signal of ["SIGINT", "SIGTERM"])
+if (process.send) process.on("disconnect", () => finish("recorderExit"));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(signal, () => finish(signal));
 for (const type of [...types, "roomUser"])
   live.on(type, (e) => {

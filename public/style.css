@@ -159,6 +159,18 @@ a:hover {
   font-size: 13px;
   margin-right: 16px;
 }
+#recorderNotice {
+  background: #fff7e6;
+  color: #744807;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+#status.offline:before {
+  background: #dc9426;
+  box-shadow: 0 0 0 4px #fff4db;
+}
 #status:before {
   content: "";
   display: inline-block;
@@ -2592,6 +2604,7 @@ dialog:has(#recordForm) {
   padding: 0;
   box-shadow: 0 24px 90px #17113b38;
   overscroll-behavior: contain;
+  scroll-padding-bottom: 86px;
 }
 dialog:has(#recordForm)::backdrop {
   background: #15183370;
@@ -2680,28 +2693,122 @@ dialog:has(#recordForm) #closeDialog:hover {
   border-color: var(--p);
   box-shadow: 0 0 0 3px #6945ed19;
 }
-.recentField,
 .seconds {
   position: relative;
 }
-.recentField svg,
 .seconds span {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
 }
-.recentField svg {
-  left: 13px;
-  color: var(--p);
-  width: 17px;
+#quickChannels {
+  max-height: 158px;
+  overflow: auto;
 }
-#recordForm #recent {
-  padding-left: 38px;
-  margin-top: 12px;
-  background-color: #fafaff;
+.channelChoices,
+.timingFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.channelChoices > div {
+  display: flex;
+  max-width: 100%;
+  color: #454962;
+  background: #f8f9fd;
+  border: 1px solid #dfe2ed;
+  border-radius: 10px;
+}
+.channelChoices > div:has([aria-pressed="true"]) {
+  color: var(--p);
+  border-color: var(--p);
+  background: #f2efff;
+}
+.channelChoices button,
+#saveChannels {
+  width: auto;
+  min-width: 0;
+  min-height: 34px;
   font-size: 13px;
-  font-weight: 500;
+  padding: 0 10px;
+  overflow-wrap: anywhere;
+}
+.channelChoices [aria-pressed="true"]::before {
+  content: "✓";
+}
+.channelChoices [data-forget] {
+  font-size: 18px;
+  flex: none;
+  padding-left: 4px;
+}
+#saveChannels {
+  padding: 0;
+  flex: none;
+  color: var(--p);
+  gap: 5px;
+}
+#saveChannels svg,
+#plans svg {
+  width: 17px;
+  flex: none;
+  color: var(--p);
+}
+#recordForm #accountHelp {
+  margin: 0;
+}
+#recordForm .timingFields label {
+  flex: 1 1 186px;
+  font-size: 12px;
+  align-items: flex-start;
+  gap: 5px;
+  flex-direction: column;
+}
+#recordForm #endToggle {
+  flex-basis: 100%;
+  flex-direction: row;
+  align-items: center;
+  cursor: pointer;
+  order: 1;
+  min-height: 28px;
+}
+#endToggle input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--p);
+}
+.timingFields input[type="datetime-local"] {
+  border: 1px solid #d8dbe8;
+  border-radius: 9px;
+  padding: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+#plans article {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 12px;
+  margin-bottom: 8px;
+  gap: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#plans button {
+  margin-left: auto;
+  flex: none;
+  font-size: 13px;
+}
+#plans small,
+.deadline {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.deadline {
+  padding: 0 12px 10px;
 }
 #recordForm fieldset {
   min-width: 0;
@@ -2784,6 +2891,9 @@ dialog:has(#recordForm) #closeDialog:hover {
   display: none;
 }
 #recordForm footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2813,13 +2923,13 @@ dialog:has(#recordForm) #closeDialog:hover {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
-#recordForm button {
+#recordForm footer button {
   width: auto;
   min-width: 160px;
   min-height: 46px;
   font-weight: 600;
 }
-#recordForm button svg {
+#recordForm footer button svg {
   width: 18px;
 }
 @media (max-width: 520px) {
@@ -2857,7 +2967,7 @@ dialog:has(#recordForm) #closeDialog:hover {
   #recordForm #recordDisk {
     margin: 0;
   }
-  #recordForm button {
+  #recordForm footer button {
     width: 100%;
   }
 }

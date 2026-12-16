@@ -13,7 +13,7 @@ try {
   await p.locator("#sample").last().click();
   await p.click("#record");
   await p.fill("#accounts", "bad name");
-  await p.click("form button");
+  await p.click("form button[type=submit]");
   await p.waitForSelector("#err:not(:empty)");
   await p.click("#closeDialog");
   await p.setViewportSize({ width: 390, height: 844 });

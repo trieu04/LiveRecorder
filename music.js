@@ -20,7 +20,7 @@ async function identify(wav) {
     return JSON.parse(stdout);
   } catch (error) {
     if (error.code === "ENOENT")
-      throw Error("Cần chạy npm run build:shazam trên macOS trước khi tìm nhạc.");
+      throw Error("Cần chạy pnpm run build:shazam trên macOS trước khi tìm nhạc.");
     if (/ShazamKit App Service|AMSStatusCode=401/.test(error.stderr))
       throw Error("Apple từ chối truy cập. Hãy bật ShazamKit cho App ID và ký lại công cụ theo README.");
     throw Error("Không thể truy vấn ShazamKit. Kiểm tra kết nối mạng và thử lại.");

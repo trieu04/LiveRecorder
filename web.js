@@ -3,11 +3,11 @@ import { createInterface } from "node:readline";
 import { interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions } from "./storage.js";
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync } from "node:fs";
+import { requestManager, offlineMessage, schedule } from "./manager.js";
+import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { join, basename } from "node:path";
+import { join } from "node:path";
 
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
@@ -18,8 +18,7 @@ const base = fileURLToPath(new URL(".", import.meta.url));
 const root = join(base, "recordings");
 await mkdir(root, { recursive: true, mode: 0o700 });
 const host = "127.0.0.1:" + (process.env.PORT || 7450);
-const jobs = new Map();
-const interrupted = new Set();
+process.chdir(base);
 const cache = new Map();
 // Earlier journals stored avatar URLs only in the detailed interaction archive.
 async function restoreAvatars(dir, rows) {
@@ -43,7 +42,7 @@ async function restoreAvatars(dir, rows) {
   }
 }
 
-async function describe(id, { dir, disk }) {
+async function describe(id, { dir, disk }, jobs, interrupted) {
   const job = jobs.get(id);
   const info = await stat(join(dir, "events.jsonl")).catch(() => null);
   const size =
@@ -164,6 +163,13 @@ const server = createServer(async (req, res) => {
         .on("error", () => res.destroy())
         .pipe(res);
     }
+    const snapshot =
+      req.method === "POST" ||
+      ["/sessions", "/data", "/live.m3u8"].includes(path)
+        ? await requestManager("list")
+        : { jobs: [] };
+    const jobs = new Map(snapshot.jobs.map((job) => [job.id, job]));
+    const interrupted = new Set(snapshot.interrupted);
     if (
       req.method === "POST" &&
       path === "/prepare" &&
@@ -248,26 +254,25 @@ const server = createServer(async (req, res) => {
         try {
           await rm(session.dir, { recursive: true });
           cache.delete(id);
-          interrupted.delete(id);
           failed.delete(id);
           return send({});
         } finally {
           preparing.delete(id);
         }
       }
-      if (path === "/stop") {
-        const key = url.searchParams.get("id");
-        const job = jobs.get(key);
-        if (!job) return send({ error: "Phiên đã kết thúc" }, 404);
-        if (job.stopping) return send({});
-        job.stopping = true;
-        job.child.kill("SIGINT");
-        return send({});
+      if (["/start", "/stop", "/cancel"].includes(path) && !snapshot.online)
+        return send({ error: offlineMessage }, 503);
+      if (path === "/stop" || path === "/cancel") {
+        const result = await requestManager(
+          path.slice(1),
+          url.searchParams.get("id") || "",
+        );
+        return send(result, result.error ? 404 : 200);
       }
       const name = url.searchParams
         .get("name")
         ?.match(
-          /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]{1,64})(?:\/live\/?(?:\?.*)?)?$/,
+          /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?(\w[\w.]{0,63})(?:\/live\/?(?:\?.*)?)?$/,
         )?.[1];
       if (path !== "/start" || !name)
         return send({ error: "Tên tài khoản không hợp lệ" }, 400);
@@ -286,35 +291,21 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return send({ error: e.message }, 400);
       }
-      let target;
       try {
-        target = recordingRoot();
+        const timing = schedule(url.searchParams);
+        const disk = storage().disk;
+        recordingRoot(disk);
+        const result = await requestManager("start", {
+          name,
+          quality,
+          interval,
+          disk,
+          ...timing,
+        });
+        return send(result, result.error ? 409 : 200);
       } catch (e) {
         return send({ error: e.message }, 400);
       }
-      const dir = mkdtempSync(
-        join(
-          target,
-          name + "-" + new Date().toISOString().replaceAll(":", "-") + "-",
-        ),
-      );
-      const id = basename(dir);
-      const child = spawn(
-        process.execPath,
-        ["record.js", name, String(interval), quality],
-        {
-          cwd: base,
-          env: { ...process.env, LIVE_RECORDER_DIR: dir },
-          stdio: ["ignore", "ignore", "inherit"],
-        },
-      );
-      jobs.set(id, { child, name, quality, stopping: false });
-      child.once("error", () => interrupted.add(id));
-      child.once("close", (code) => {
-        if (code !== 0) interrupted.add(id);
-        jobs.delete(id);
-      });
-      return send({ id });
     }
     if (
       path === "/sessions" ||
@@ -328,7 +319,7 @@ const server = createServer(async (req, res) => {
       );
       if (path === "/sessions" || path === "/live.m3u8") {
         const sessions = await Promise.all(
-          ids.map((id) => describe(id, index.get(id))),
+          ids.map((id) => describe(id, index.get(id), jobs, interrupted)),
         );
         const grouped = lives(sessions, jobs);
         if (path === "/live.m3u8") {
@@ -353,6 +344,11 @@ const server = createServer(async (req, res) => {
           ids,
           supportsQuality: true,
           active: [...jobs.keys()],
+          recorderOnline: snapshot.online,
+          plans: snapshot.plans,
+          deadlines: Object.fromEntries(
+            snapshot.jobs.map((j) => [j.id, j.end]),
+          ),
           storage: storage(),
           sessions,
           lives: grouped,
@@ -439,6 +435,5 @@ server.listen(Number(host.split(":")[1]), "127.0.0.1", () =>
 );
 for (const sig of ["SIGINT", "SIGTERM"])
   process.on(sig, () => {
-    for (const job of jobs.values()) job.child.kill("SIGINT");
     server.close();
   });

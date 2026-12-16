@@ -2,3 +2,4 @@ node_modules/
 recordings/
 storage.local.json*
 .build/
+.recorder/

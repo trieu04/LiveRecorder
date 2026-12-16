@@ -24,6 +24,10 @@
     </div>
   </header>
   <main class="wrap">
+    <div id="recorderNotice" hidden>
+      Bộ ghi đang tắt. Để ghi và chạy lịch, mở terminal riêng và chạy
+      <code>pnpm run recorder</code>.
+    </div>
     <div id="warning" role="alert"></div>
     <div id="library">
       <aside>
@@ -44,6 +48,7 @@
           <button class="segmentConfig border"></button>
         </section>
         <div id="overview"></div>
+        <div id="plans" hidden></div>
         <div id="recordingNow" hidden>
           <h2>Đang ghi <em id="running"></em></h2>
           <div id="channels"></div>
@@ -329,25 +334,65 @@
           <label for="accounts">Kênh TikTok</label
           ><span id="channelCount" aria-live="polite">0 kênh</span>
         </section>
+        <div id="quickChannels"></div>
         <textarea
           id="accounts"
           required
-          autofocus
-          rows="3"
+          rows="2"
           autocapitalize="off"
           spellcheck="false"
           aria-describedby="accountHelp"
           placeholder="@tenkenh&#10;https://tiktok.com/@abc/live"
         ></textarea>
-        <small id="accountHelp"
-          >Nhập tên tài khoản hoặc liên kết LIVE, mỗi dòng một kênh.</small
-        >
-        <div class="recentField">
-          <i data-lucide="history"></i
-          ><select id="recent" aria-label="Thêm kênh gần đây">
-            <option value="">Thêm từ kênh gần đây</option>
-          </select>
-        </div>
+        <section class="accountTools">
+          <small id="accountHelp">Mỗi dòng một tên kênh hoặc URL LIVE.</small>
+          <button type="button" id="saveChannels">
+            <i data-lucide="bookmark-plus"></i>Lưu kênh
+          </button>
+        </section>
+        <fieldset>
+          <legend>Thời gian ghi</legend>
+          <div class="recordModes">
+            <label
+              ><input type="radio" name="when" value="now" checked /><i
+                data-lucide="radio"
+              ></i
+              >Ghi ngay</label
+            >
+            <label
+              ><input type="radio" name="when" value="timer" /><i
+                data-lucide="calendar-clock"
+              ></i
+              >Hẹn giờ</label
+            >
+            <label
+              ><input type="radio" name="when" value="auto" /><i
+                data-lucide="repeat"
+              ></i
+              >Tự động</label
+            >
+          </div>
+          <small id="timingHint" aria-live="polite"></small>
+          <div class="timingFields">
+            <label id="startField" hidden
+              >Từ lúc<input
+                type="datetime-local"
+                id="startAt"
+                disabled
+                required
+            /></label>
+            <label id="endToggle"
+              ><input type="checkbox" id="limitTime" />Hẹn giờ dừng</label
+            >
+            <label id="endField" hidden
+              >Dừng lúc<input
+                type="datetime-local"
+                id="endAt"
+                disabled
+                required
+            /></label>
+          </div>
+        </fieldset>
         <fieldset>
           <legend>Nội dung ghi</legend>
           <div class="recordModes">

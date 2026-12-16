@@ -1,13 +1,13 @@
 # LiveRecorder
 
-Công cụ dòng lệnh độc lập để phân tích TikTok LIVE. Dùng Node.js 24, ffmpeg và yt-dlp trong PATH. Chạy trong thư mục này.
+Công cụ dòng lệnh độc lập để phân tích TikTok LIVE. Dùng Node.js 24, pnpm 12.29.0, ffmpeg và yt-dlp trong PATH. Chạy trong thư mục này.
 
 ```sh
-npm ci
-npm start -- @username
+pnpm install --frozen-lockfile
+pnpm start @username
 ```
 
-Có thể thay @username bằng URL TikTok LIVE. Nhấn Ctrl+C một lần để kết thúc và chờ báo cáo. Mỗi lần chạy tạo một thư mục riêng trong recordings. Chạy lại báo cáo từ nhật ký bằng lệnh sau, thay TEN_PHIEN bằng tên thư mục thực tế.
+Có thể thay @username bằng URL TikTok LIVE. Lệnh `pnpm start @username` ghi trực tiếp một kênh trong terminal hiện tại, độc lập với giao diện web. Nhấn Ctrl+C một lần để dừng và chờ báo cáo. Mỗi lần chạy tạo một thư mục riêng trong recordings. Chạy lại báo cáo từ nhật ký bằng lệnh sau, thay TEN_PHIEN bằng tên thư mục thực tế.
 
 ```sh
 node record.js --analyze recordings/TEN_PHIEN
@@ -29,7 +29,12 @@ Công cụ dùng tiktok-live-connector với dịch vụ ký mặc định bên 
 
 ## Giao diện web
 
-Chạy `npm run web` và mở http://127.0.0.1:7450 trên máy này. Có thể đổi cổng bằng biến PORT. Chọn **Ghi phiên mới**, nhập @username hoặc URL TikTok LIVE, rồi chọn **Dừng ghi** khi hoàn tất. Giữ máy chủ chạy trong lúc ghi. Đóng tab không dừng phiên ghi.
+Mở hai terminal trong thư mục dự án. Có thể chạy hai lệnh theo bất kỳ thứ tự nào.
+
+1. Chạy `pnpm run recorder` để quản lý các phiên ghi và lịch chờ. Giữ terminal này mở. Ctrl+C dừng và lưu tất cả phiên do bộ ghi quản lý. Lịch chờ được giữ lại cho lần chạy sau.
+2. Chạy `pnpm run web` để mở giao diện tại http://127.0.0.1:7450. Có thể đổi cổng bằng biến PORT. Dừng hoặc khởi động lại web không ảnh hưởng tới bộ ghi.
+
+Web vẫn cho xem Thư viện khi bộ ghi tắt và tự kết nối khi bộ ghi chạy lại. Để ghi, chọn **Ghi phiên mới**, nhập @username hoặc URL TikTok LIVE, rồi chọn **Bắt đầu ghi**. Chọn **Dừng** để kết thúc và lưu riêng một kênh.
 
 **Thư viện** cho phép chọn phiên cũ hoặc dữ liệu mẫu. Giao diện cập nhật mỗi 4 giây khi ghi qua web. Biểu đồ người xem và tổng tim lấy giá trị cuối mỗi khoảng, bình luận và sự kiện quà tính theo từng khoảng. Mốc thời gian trên biểu đồ, tương tác và ảnh dùng giờ Việt Nam (UTC+7). **Tệp gốc** cho phép tải từng tệp, gồm cả video MKV nếu có.
 
@@ -37,7 +42,7 @@ Chạy `node check.mjs` khi máy chủ đang mở ở cổng mặc định để
 
 ## Chất lượng ghi
 
-Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cùng lượt ghi dùng chung lựa chọn. Với CLI, truyền chất lượng sau số giây giữa các ảnh, ví dụ `npm start -- @username 30 sd` hoặc `npm start -- @username 0 none`.
+Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cùng lượt ghi dùng chung lựa chọn. Với CLI, truyền chất lượng sau số giây giữa các ảnh, ví dụ `pnpm start @username 30 sd` hoặc `pnpm start @username 0 none`.
 
 | Giá trị | Nội dung lưu cùng tương tác và thống kê |
 |---|---|
@@ -52,19 +57,31 @@ Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cù
 
 ## Phát và chụp ảnh
 
-Trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đến 3600 giây. Mặc định là 30 giây, nhập 0 để tắt. Với CLI, chạy `npm start -- @username 15` để chụp mỗi 15 giây. Cần FFmpeg trong PATH.
+Trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đến 3600 giây. Mặc định là 30 giây, nhập 0 để tắt. Với CLI, chạy `pnpm start @username 15` để chụp mỗi 15 giây. Cần FFmpeg trong PATH.
 
 - Video gốc vẫn là MKV. Trong thư mục con `media`, FFmpeg tạo danh sách phát HLS, các đoạn TS và ảnh JPEG từ khung hình đầu tiên rồi theo chu kỳ. Ảnh chỉ gồm nội dung video nguồn. Số thứ tự ảnh bắt đầu từ 0, nhân với chu kỳ để ra số giây gần đúng.
 - Bản phát HLS dùng thêm dung lượng, thường xấp xỉ một bản video nữa. Bản phát cũng giữ nguyên codec. Nếu trình duyệt không hỗ trợ, tải MKV trong **Tệp gốc**. Phát trực tiếp có độ trễ phụ thuộc kích thước đoạn và bộ đệm.
 - Bấm trên dải ảnh của timeline hoặc thời gian tương tác để tua. **Chụp ảnh** tải khung hình hiện tại xuống máy.
 - Với bản ghi cũ chưa có HLS, chọn **Tạo bản phát và ảnh mỗi 30 giây** khi đã ghi xong.
 
+## Hẹn giờ và tự ghi
+
+Trong **Ghi phiên mới**, chọn một trong ba chế độ. Các mốc giờ dùng múi giờ trên máy.
+
+- **Ghi ngay** kết nối một lần, kể cả khi chưa biết kênh có LIVE hay không.
+- **Hẹn giờ** bắt đầu kiểm tra từ ngày giờ đã chọn. Nếu kênh chưa LIVE, bộ ghi chờ phiên LIVE đầu tiên. Lịch dùng một lần.
+- **Tự động** kiểm tra ngay và tiếp tục theo dõi sau khi mỗi phiên kết thúc. **Tắt tự ghi** giữ phiên hiện tại và ngừng theo dõi các phiên sau. **Dừng** kết thúc cả phiên đang ghi và chế độ tự ghi.
+
+Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem **Lịch ghi** trong Thư viện để kiểm tra hoặc hủy. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
+
+Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ phần đầu hoặc phiên rất ngắn. Giữ máy thức, kết nối mạng và ổ lưu. Khi tắt máy, phiên đang ghi sẽ gián đoạn. Chạy lại `pnpm run recorder` để khôi phục lịch còn hiệu lực từ `.recorder/plans.json`.
+
 ## Quản lý nhiều phiên trên web
 
-- Chọn **Ghi phiên mới** rồi chọn từ **Kênh gần đây** hoặc nhập mỗi kênh trên một dòng. Danh sách ưu tiên phiên gần nhất và bỏ các kênh trùng. Các phiên bắt đầu cùng lúc dùng chung khoảng chụp đã chọn. Để đặt khoảng chụp khác nhau, mở thêm lượt ghi. Máy chủ từ chối ghi trùng kênh đang chạy.
+- Trong **Ghi phiên mới**, bấm chọn một hoặc nhiều kênh từ **Đã lưu** hoặc **Gần đây**. Bấm lại để bỏ chọn. Có thể nhập mỗi kênh trên một dòng rồi bấm **Lưu kênh** để giữ trong trình duyệt này. Dấu × bỏ lưu kênh và giữ nguyên lịch sử. Danh sách ưu tiên phiên gần nhất và bỏ các kênh trùng. Các phiên bắt đầu cùng lúc dùng chung khoảng chụp đã chọn. Để đặt khoảng chụp khác nhau, mở thêm lượt ghi. Máy chủ từ chối ghi trùng kênh đang chạy.
 - Mỗi thẻ hiển thị ảnh định kỳ mới nhất nếu có, thời lượng phiên, người xem, tim và dung lượng MKV. Chọn thẻ để xem chi tiết. **Dừng** chỉ kết thúc kênh đã chọn.
 - Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng video dựa trên bản phát HLS khi có.
-- Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh. Dừng máy chủ web sẽ dừng mọi phiên do máy chủ đó khởi chạy.
+- Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh.
 - Chạy `node check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
 
 ## Ổ lưu trữ và xóa phiên
@@ -97,11 +114,11 @@ Không truy vấn trang cá nhân ngoài luồng. Các URL ảnh có thể hết
 
 Tính năng này dùng macOS 13 trở lên, Xcode có Swift và SDK ShazamKit, FFmpeg và kết nối mạng. Trong tài khoản Apple Developer, [bật ShazamKit ở App Services cho App ID](https://developer.apple.com/help/account/services/shazamkit). Chọn chứng chỉ Apple Development thuộc cùng nhóm với App ID. Liệt kê chứng chỉ bằng `security find-identity -v -p codesigning`.
 
-Cấu hình mặc định dùng Bundle ID `vn.devt.music` và chứng chỉ `Apple Development`. Chạy các lệnh sau khi thiết lập lần đầu hoặc khi đổi cấu hình. Nếu máy chủ đang ghi, hãy chờ mọi phiên kết thúc trước khi khởi động lại.
+Cấu hình mặc định dùng Bundle ID `vn.devt.music` và chứng chỉ `Apple Development`. Chạy các lệnh sau khi thiết lập lần đầu hoặc khi đổi cấu hình.
 
 ```sh
-npm run build:shazam
-npm run web
+pnpm run build:shazam
+pnpm run web
 ```
 
 Để dùng App ID khác hoặc chọn giữa nhiều chứng chỉ, đặt biến môi trường `SHAZAM_APP_ID` và `SHAZAM_SIGN_ID` trước khi build. Giá trị ký có thể là tên hoặc mã băm chứng chỉ.

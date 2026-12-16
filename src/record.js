@@ -8,6 +8,7 @@ import { recordingRoot } from "./storage.js";
 import { journal, analyze, types } from "./analysis.js";
 
 import { roomImages, prepare, parseInterval, firstFrameArgs, parseQuality, adaptiveSources, selectSource } from "./media.js";
+import { parsePreviewMinutes, watchPreviews } from "./previews.js";
 const arg = process.argv[2];
 if (arg === "--analyze" && process.argv[3]) {
   console.log(await analyze(process.argv[3]));
@@ -16,12 +17,16 @@ if (arg === "--analyze" && process.argv[3]) {
 const quality = parseQuality(process.argv[4]);
 const dataOnly = quality === "none";
 const audioOnly = quality === "audio";
+const previewFlag = "--preview-minutes=";
+const previewMinutes = dataOnly
+  ? parsePreviewMinutes(process.argv.find(a => a.startsWith(previewFlag))?.slice(previewFlag.length))
+  : 0;
 const interval = dataOnly || audioOnly ? 0 : parseInterval(process.argv[3]);
 const name = arg?.match(
   /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]+)(?:\/live\/?(?:\?.*)?)?$/,
 )?.[1];
 if (!name) {
-  console.error("pnpm start @username [interval] [best|hd|sd|low|audio|none] [--adaptive] | pnpm start --analyze <folder>");
+  console.error("pnpm start @username [interval] [best|hd|sd|low|audio|none] [--adaptive] [--preview-minutes=10] | pnpm start --analyze <folder>");
   process.exit(2);
 }
 let dir =
@@ -33,6 +38,7 @@ let dir =
     ),
   );
 console.log(dir);
+const started = Date.now();
 let log = journal(dir, quality);
 const live = new TikTokLiveConnection(name, { processInitialData: false });
 let output = join(dir, audioOnly ? "audio.m4a" : "video.mkv");
@@ -118,7 +124,11 @@ try {
     };
     log("connected", room);
     timer = setInterval(() => log("sample"), 5000);
-    roomImages(dir, info, quality, images.signal, name).catch(() => {
+    if (previewMinutes) watchPreviews({
+      dir, info, minutes: previewMinutes, started, signal: images.signal,
+      refresh: () => live.fetchRoomInfo(roomId),
+    });
+    roomImages(dir, info, quality, images.signal, name, previewMinutes > 0).catch(() => {
       console.warn("Không lưu được ảnh phiên LIVE.");
     });
     if (!dataOnly) startCapture(info);

@@ -19,6 +19,7 @@
         <button id="dash">
           <i data-lucide="panels-top-left"></i>Phòng xem
         </button>
+        <button id="settingsTab"><i data-lucide="settings"></i>Cài đặt</button>
       </nav>
       <span id="status"></span><button class="primary" id="record"></button>
     </div>
@@ -29,15 +30,59 @@
       <code>pnpm run recorder</code>.
     </div>
     <div id="warning" role="alert"></div>
-    <div id="library">
-      <aside>
-        <h2>Kênh TikTok</h2>
-        <div id="users"></div>
+    <div id="settingsPage" hidden>
+      <h1>Cài đặt</h1>
+      <article>
+        <h2><i data-lucide="sliders-horizontal"></i>Ghi và xem lại</h2>
+        <p>LiveRecorder lưu cấu hình ghi gần nhất của từng kênh trên máy. Kênh chưa có cấu hình riêng dùng mặc định bên dưới.</p>
+        <form id="preferences">
+          <div class="settingFields">
+            <label>Nội dung mặc định
+              <select id="defaultQuality">
+                <option value="best">FULL_HD</option>
+                <option value="hd">HD</option>
+                <option value="sd">SD1</option>
+                <option value="low">SD2</option>
+                <option value="audio">Âm thanh</option>
+                <option value="none">Chỉ dữ liệu</option>
+              </select>
+            </label>
+            <label hidden id="defaultPreviewField">Kiểm tra ảnh LIVE mỗi (phút)
+              <input id="defaultPreviewMinutes" type="number" min="0" max="1440" required />
+              <small>Chỉ lưu ảnh mới. Nhập 0 để tắt.</small>
+            </label>
+            <label>Chụp ảnh mỗi (giây)
+              <input id="defaultInterval" type="number" min="0" max="3600" required />
+              <small id="captureHelp">Nhập 0 để tắt chụp ảnh.</small>
+            </label>
+            <label>Độ dài mỗi đoạn (phút)
+              <input id="minutes" type="number" min="1" max="999" required />
+              <small>Chỉ thay đổi cách xem lại.</small>
+            </label>
+          </div>
+          <div class="adaptiveOption">
+              <label><input type="checkbox" id="defaultAdaptive" />Tự điều chỉnh chất lượng</label>
+            </div>
+          <div class="settingActions">
+            <button class="primary" id="savePreferences">Lưu mặc định</button>
+            <span role="status" id="preferenceMessage"></span>
+          </div>
+        </form>
+      </article>
+      <article>
+        <h2><i data-lucide="hard-drive"></i>Lưu trữ</h2>
+        <p>Đổi nơi lưu cho phiên và lịch mới. Bản ghi cũ giữ nguyên vị trí.</p>
         <button id="storage">
           <i data-lucide="hard-drive"></i
           ><span>Nơi lưu<small id="disk"></small></span
           ><i data-lucide="settings-2"></i>
         </button>
+      </article>
+    </div>
+    <div id="library">
+      <aside>
+        <h2>Kênh TikTok</h2>
+        <div id="users"></div>
         <button id="sample">
           Xem dữ liệu mẫu<i data-lucide="arrow-up-right"></i>
         </button>
@@ -45,7 +90,6 @@
       <div class="collection">
         <section>
           <h1 id="libraryName">Phiên live</h1>
-          <button class="segmentConfig border"></button>
         </section>
         <div id="overview"></div>
         <div id="bookmarks">
@@ -116,7 +160,6 @@
             <button id="chapterTab"></button><button id="sourceTab"></button>
           </div>
           <div id="chapters"></div>
-          <button class="segmentConfig"></button>
         </article>
         <article id="studio" hidden>
           <section>
@@ -124,7 +167,7 @@
             <small id="playStatus"></small>
           </section>
           <button id="prepare" class="border" hidden>
-            Tạo bản phát và ảnh mỗi 30 giây
+            Tạo bản phát
           </button>
           <div id="player" hidden>
             <video id="video" controls playsinline preload="metadata"></video>
@@ -347,6 +390,27 @@
       <div id="channelLists"></div>
     </div>
   </template>
+  <template id="storageTemplate">
+    <form id="storageForm">
+      <div class="recordFields">
+        <p>Video, ảnh, nhật ký và báo cáo được lưu cùng nhau. Phiên đang ghi và bản ghi cũ giữ nguyên vị trí.</p>
+        <label for="volume">Ổ lưu trữ</label>
+        <select id="volume" autofocus></select>
+        <div id="folderField">
+          <label for="diskFolder">Thư mục trên ổ</label>
+          <input id="diskFolder" autocomplete="off" placeholder="ProgramData/LiveRecorder" aria-describedby="folder" />
+        </div>
+        <div class="folderPreview">
+          <i data-lucide="folder-open"></i><span id="folder"></span>
+        </div>
+        <div id="err" role="alert"></div>
+      </div>
+      <footer>
+        <button type="button" id="cancelStorage" class="border">Hủy</button>
+        <button id="applyStorage" class="primary">Lưu cấu hình</button>
+      </footer>
+    </form>
+  </template>
   <template id="recordTemplate">
     <form id="recordForm">
       <div class="recordFields">
@@ -428,6 +492,11 @@
             >
           </div>
           <small id="qualityHint" aria-live="polite"></small>
+          <div id="previewSettings" hidden>
+            <label for="previewMinutes">Kiểm tra ảnh LIVE mỗi (phút)</label>
+            <input id="previewMinutes" type="number" min="0" max="1440" required aria-describedby="previewHelp" />
+            <small id="previewHelp">Chỉ lưu khi TikTok có ảnh mới. Nhập 0 để tắt lưu định kỳ.</small>
+          </div>
           <div id="captureSettings">
             <div>
               <label for="quality">Chất lượng video</label>
@@ -447,14 +516,12 @@
                   min="0"
                   max="3600"
                   required
-                  value="30"
                   aria-describedby="intervalHelp"
                 /><span>giây</span>
               </div>
             </div>
             <small id="intervalHelp"
-              >Chụp từ đầu phiên. Nhập 0 để tắt chụp ảnh.</small
-            >
+              >Nhập 0 để tắt chụp ảnh.</small>
             <div class="adaptiveOption">
               <label><input type="checkbox" id="adaptive" />Tự điều chỉnh chất lượng</label>
             </div>

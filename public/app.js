@@ -186,10 +186,10 @@ function sample() {
 }
 const sampleRows = sample();
 const name = (k) => (k === demo ? "may.music" : k.split("-")[0]);
-async function api(path, post = false) {
+async function api(path, post = false, body) {
   const r = await fetch(
     path,
-    post ? { method: "POST", headers: { "X-Recorder": "1" } } : {},
+    post ? { method: "POST", headers: { "X-Recorder": "1" }, body: JSON.stringify(body) } : {},
   );
   const data = await r.json();
   if (!r.ok) throw Error(data.error || "Không tải được phiên");
@@ -980,9 +980,9 @@ async function readLive(k) {
       rows.push({ ...r, ms });
     }
     for (const f of m.frames) {
-      const local = parseInt(f.slice(6), 10) * m.interval * 1000;
+      const local = f.ms ?? parseInt(f.slice(6), 10) * m.interval * 1000;
       if (local < length)
-        frames.push({ file: f, ms: offset + local, id: s.id });
+        frames.push({ file: f.file ?? f, ms: offset + local, id: s.id });
     }
     if (hasVideo) videoOffset += length;
     offset += length;
@@ -1272,26 +1272,20 @@ $("remove").onclick = () => removeSessions([...selected]);
 $("storage").onclick = () => {
   const cfg = state.storage;
   if (!cfg) return;
-  openBox(
-    "Nơi lưu phiên mới",
-    '<p>Video, ảnh, nhật ký và báo cáo sẽ được lưu cùng nhau. Phiên đang ghi và bản ghi cũ giữ nguyên vị trí.</p><select id="volume" aria-label="Ổ lưu trữ">' +
-      cfg.options
-        .map(
-          (o, i) =>
-            '<option value="' +
-            i +
-            '" ' +
-            (o.name === cfg.disk ? "selected " : "") +
-            (o.online ? "" : "disabled") +
-            ">" +
-            esc(o.name || "Trên máy") +
-            " · " +
-            (o.online ? "còn " + bytes(o.free) : "Chưa kết nối") +
-            "</option>",
-        )
-        .join("") +
-      '</select><div id="folderField"><label for="diskFolder">Thư mục trên ổ</label><input id="diskFolder" autocomplete="off" placeholder="ProgramData/LiveRecorder"></div><p id="folder"></p><div id="err"></div><button id="applyStorage" class="primary">Lưu cấu hình</button>',
-  );
+  openBox("Nơi lưu phiên mới", $("storageTemplate").innerHTML);
+  $("cancelStorage").onclick = () => modal.close();
+  for (const [index, disk] of cfg.options.entries()) {
+    const space = disk.online ? "còn " + bytes(disk.free) : "Chưa kết nối";
+    const option = new Option((disk.name || "Trên máy") + " · " + space, index);
+    option.disabled = !disk.online;
+    $("volume").add(option);
+    if (disk.name === cfg.disk) option.selected = true;
+  }
+  if (!cfg.options.length) {
+    $("applyStorage").disabled = true;
+    $("err").textContent = "Không tìm thấy ổ lưu trữ.";
+    return;
+  }
   const current = () => cfg.options[Number($("volume").value)];
   $("volume").onchange = () => {
     const { name, folder, path } = current();
@@ -1299,15 +1293,18 @@ $("storage").onclick = () => {
     $("folderField").hidden = !name;
     $("diskFolder").value = folder;
     $("diskFolder").oninput = () => {
-      $("folder").textContent = name
+      const preview = name
         ? "/Volumes/" + name + "/" + $("diskFolder").value.trim() + "/recordings"
         : path;
+      $("folder").innerHTML = esc(preview).replaceAll("/", "/<wbr>");
     };
     $("diskFolder").oninput();
     $("applyStorage").disabled = !current().online;
   };
   $("volume").onchange();
-  $("applyStorage").onclick = async () => {
+  $("storageForm").onsubmit = async (event) => {
+    event.preventDefault();
+    if (!current().online) return;
     try {
       const params = new URLSearchParams({ disk: current().name });
       if (current().name) params.set("folder", $("diskFolder").value);
@@ -1425,13 +1422,85 @@ function updateChannel(el, item) {
   setText(el.querySelector(".facts small"), liveSize(session));
 }
 let channelFilter = "";
-let segmentMinutes = Number(localStorage.getItem("liveMinutes"));
-if (
-  !Number.isInteger(segmentMinutes) ||
-  segmentMinutes < 1 ||
-  segmentMinutes > 999
-)
-  segmentMinutes = 10;
+let segmentMinutes = 10;
+const qualityNames = {
+  none: "Chỉ dữ liệu", audio: "Âm thanh", best: "FULL_HD",
+  hd: "HD", sd: "SD1", low: "SD2",
+};
+const recordingDefaults = { quality: "best", adaptive: false, interval: 30, previewMinutes: 10 };
+const hasVideo = (quality) => !["audio", "none"].includes(quality);
+function channelConfig(user) {
+  const channels = state.recordingSettings?.channels;
+  const key = user?.toLowerCase();
+  return key && channels && Object.hasOwn(channels, key)
+    ? { ...recordingDefaults, ...channels[key] } : recordingDefaults;
+}
+function applyDefaults(defaults) {
+  if (!defaults) return;
+  const { minutes, ...recording } = defaults;
+  segmentMinutes = minutes;
+  Object.assign(recordingDefaults, recording);
+}
+
+// One-time import from earlier web builds. Existing application settings win.
+async function importRecordingSettings(settings) {
+  const prefix = "liveChannelConfig:";
+  const keys = ["liveQuality", "liveAdaptive", "liveInterval", "livePreviewMinutes", "liveMinutes"];
+  const legacy = Object.keys(localStorage).filter(k => keys.includes(k) || k.startsWith(prefix));
+  if (!legacy.length) return settings;
+  const fields = new Map(legacy.map(k => [k, localStorage.getItem(k)]));
+  const channels = Object.create(null);
+  for (const [key, value] of fields) {
+    if (key.startsWith(prefix)) channels[key.slice(prefix.length)] = JSON.parse(value);
+  }
+  const defaults = keys.some(k => fields.has(k)) ? {
+    quality: fields.get("liveQuality") ?? "best",
+    adaptive: fields.get("liveAdaptive") === "true",
+    interval: Number(fields.get("liveInterval") ?? 30),
+    previewMinutes: Number(fields.get("livePreviewMinutes") ?? 10),
+    minutes: Number(fields.get("liveMinutes") ?? 10),
+  } : undefined;
+  const saved = await api("/import-recording-settings", true, { defaults, channels });
+  for (const [key, value] of fields)
+    if (localStorage.getItem(key) === value) localStorage.removeItem(key);
+  return saved;
+}
+const adaptiveUnavailable = "Khi ghi xong, hãy khởi động lại bộ ghi và máy chủ web để dùng tự điều chỉnh chất lượng.";
+function updateAdaptive(input, quality) {
+  input.closest(".adaptiveOption").hidden = input.disabled =
+    !["best", "hd", "sd"].includes(quality);
+}
+function updateCaptureHelp() {
+  updateAdaptive($("defaultAdaptive"), $("defaultQuality").value);
+  const video = hasVideo($("defaultQuality").value);
+  const dataOnly = $("defaultQuality").value === "none";
+  $("defaultInterval").closest("label").hidden = dataOnly;
+  $("defaultPreviewField").hidden = $("defaultPreviewMinutes").disabled = !dataOnly;
+  $("defaultInterval").disabled = !video;
+  $("captureHelp").textContent = video
+    ? "Nhập 0 để tắt chụp ảnh." : "Âm thanh chỉ lưu ảnh bìa.";
+}
+$("defaultQuality").onchange = updateCaptureHelp;
+$("preferences").oninput = () => $("preferenceMessage").textContent = "";
+$("preferences").onsubmit = async (event) => {
+  event.preventDefault();
+  const quality = $("defaultQuality").value;
+  const adaptive = !$("defaultAdaptive").disabled && $("defaultAdaptive").checked;
+  const interval = hasVideo(quality) ? $("defaultInterval").valueAsNumber : recordingDefaults.interval;
+  const previewMinutes = quality === "none" ? $("defaultPreviewMinutes").valueAsNumber : recordingDefaults.previewMinutes;
+  const minutes = $("minutes").valueAsNumber;
+  $("savePreferences").disabled = true;
+  try {
+    const settings = await api("/recording-settings", true, { quality, interval, adaptive, previewMinutes, minutes });
+    applyDefaults(settings.defaults);
+    state.recordingSettings = settings;
+    $("preferenceMessage").textContent = "Đã lưu trong LiveRecorder.";
+  } catch (err) {
+    $("preferenceMessage").textContent = err.message;
+  } finally {
+    $("savePreferences").disabled = false;
+  }
+};
 const chapterMs = () => segmentMinutes * 60000;
 function historyHTML(s) {
   const recordings = sourcesOf(s);
@@ -1509,15 +1578,17 @@ function channelHTML(item) {
   const status = recording ? badge(session)
     : plan ? `<em class="scheduled">${icon(auto ? "repeat" : "calendar-clock")}${auto ? "Tự động" : "Hẹn giờ"}</em>`
     : session ? '<em class="recent">Phiên gần nhất</em>' : '<em class="idle">Chưa ghi</em>';
+  const defaults = item.defaults;
+  const capture = defaults.quality === "none" && defaults.previewMinutes
+    ? `Kiểm tra ảnh mỗi ${defaults.previewMinutes} phút`
+    : !hasVideo(defaults.quality) ? "Chỉ chụp ảnh bìa"
+    : defaults.interval ? `Ảnh mỗi ${defaults.interval} giây` : "Tắt chụp ảnh";
   let details = "";
   if (plan) {
-    const quality = {
-      none: "Chỉ dữ liệu", audio: "Âm thanh", best: "FULL_HD",
-      hd: "HD", sd: "SD1", low: "SD2",
-    }[plan.quality] || "Video";
+    const quality = qualityNames[plan.quality] || "Video";
     const statusText = !auto && plan.start > Date.now()
       ? "Từ " + localTime(plan.start)
-      : plan.status === "retry" ? "Thử lại sau 1 phút"
+      : plan.status === "retry" ? "Chờ lượt thử lại"
       : plan.status === "checking" ? "Đang kiểm tra" : "Chờ LIVE";
     details = recording ? "" : `<div class="cardLine">${icon("clock-3")}${statusText}</div>
       ${plan.end ? `<small>Đến ${localTime(plan.end)}</small>` : ""}`;
@@ -1526,8 +1597,8 @@ function channelHTML(item) {
     details = session
       ? `<div class="cardLine">${icon("calendar-days")}${stamp(session)}</div>
          <div class="cardLine">${icon("layers-3")}${count} phiên live</div>`
-      : `<div class="cardLine">${icon("video")}Video chất lượng cao nhất</div>
-         <div class="cardLine">${icon("camera")}Ảnh mỗi 30 giây</div>`;
+      : `<div class="cardLine">${icon(recordingType(null, defaults)[0])}${qualityNames[defaults.quality]}</div>
+         <div class="cardLine">${icon("camera")}${capture}</div>`;
   }
   if (recording) {
     if (!plan) details = `<div class="cardLine">${icon("calendar-days")}${stamp(session)}</div>`;
@@ -1577,6 +1648,7 @@ function renderFavorites(users) {
     const session = active.get(id) || latest.get(id);
     const recording = !!active.get(id);
     const item = {
+      defaults: channelConfig(id),
       recordingType: recordingType(session, recording ? null : plans.get(id)),
       id, recording, plan: plans.get(id), pinned: pins.has(id), count: users.get(id) || 0,
       pending: pendingActions.get(id), error: channelErrors.get(id),
@@ -1702,9 +1774,13 @@ $("bookmarks").onclick = async (event) => {
   channelErrors.delete(key);
   library();
   try {
+    const config = channelConfig(key);
+    if (!cancel && config.adaptive && !state.supportsAdaptive)
+      throw Error(adaptiveUnavailable);
     const path = cancel ? "/cancel?id=" + encodeURIComponent(key)
-      : "/start?" + new URLSearchParams({ name: key, when: action });
-    await api(path, true);
+      : "/start?" + new URLSearchParams({ name: key, when: action, ...config });
+    const result = await api(path, true);
+    if (result.warning) channelErrors.set(key, result.warning);
     await refresh();
   } catch (err) {
     channelErrors.set(key, err.message);
@@ -1750,6 +1826,17 @@ function localTime(ms) {
     timeStyle: "short",
   });
 }
+function updateStorage() {
+  const cfg = state.storage;
+  if (cfg) {
+    const dest = cfg.options.find((o) => o.name === cfg.disk);
+    $("disk").textContent =
+      (cfg.disk || "Trên máy") +
+      " · " +
+      (dest?.online ? bytes(dest.free) + " trống" : "Ngoại tuyến");
+    $("storage").title = dest?.path || "";
+  }
+}
 function library() {
   channelNav();
   const list = state.sessions.filter(
@@ -1770,15 +1857,6 @@ function library() {
         `<div>${icon(symbol)}<small>${label}</small><strong>${value}</strong></div>`,
     )
     .join("");
-  const cfg = state.storage;
-  if (cfg) {
-    const dest = cfg.options.find((o) => o.name === cfg.disk);
-    $("disk").textContent =
-      (cfg.disk || "Trên máy") +
-      " · " +
-      (dest?.online ? bytes(dest.free) + " trống" : "Ngoại tuyến");
-    $("storage").title = dest?.path || "";
-  }
   const q = $("lookup").value.trim().toLowerCase().replace(/^@/, "");
   const filtered = past.filter(
     (s) =>
@@ -1824,6 +1902,8 @@ $("library").onclick = (e) => {
 $("sample").onclick = () => selectSession(demo);
 let switching = false;
 function showLoadingDesk(k) {
+  $("settingsPage").hidden = true;
+  $("settingsTab").classList.remove("on");
   $("library").hidden = true;
   $("panel").hidden = false;
   $("panel").setAttribute("aria-busy", "true");
@@ -1842,6 +1922,12 @@ function hideLoadingDesk() {
   $("loadingDesk").hidden = true;
 }
 function showLibrary() {
+  showPage(false);
+}
+$("settingsTab").onclick = () => {
+  if ($("settingsPage").hidden) showPage(true);
+};
+function showPage(settings) {
   hideLoadingDesk();
   loadedParts.clear();
   pendingSeek = null;
@@ -1858,11 +1944,23 @@ function showLibrary() {
     playingId = null;
   }
   document.body.classList.remove("reviewing");
-  $("library").hidden = false;
+  $("library").hidden = settings;
+  $("settingsPage").hidden = !settings;
   $("panel").hidden = true;
-  $("archive").classList.add("on");
+  $("archive").classList.toggle("on", !settings);
+  $("settingsTab").classList.toggle("on", settings);
   $("dash").classList.remove("on");
-  library();
+  if (settings) {
+    $("minutes").value = segmentMinutes;
+    $("defaultQuality").value = recordingDefaults.quality;
+    $("defaultAdaptive").checked = recordingDefaults.adaptive;
+    $("defaultInterval").value = recordingDefaults.interval;
+    $("defaultPreviewMinutes").value = recordingDefaults.previewMinutes;
+    $("preferenceMessage").textContent = "";
+    updateCaptureHelp();
+    window.scrollTo(0, 0);
+    icons();
+  } else library();
   saveRoute(true);
 }
 async function selectSession(k, params = null) {
@@ -1905,6 +2003,7 @@ async function selectSession(k, params = null) {
       "period",
     ])
       params.delete(field);
+    params.delete("page");
     params.set("live", k);
     window.history.pushState(null, "", "?" + params);
   }
@@ -1950,11 +2049,6 @@ function confirmStop(k) {
 }
 $("record").innerHTML = icon("plus") + "Ghi phiên mới";
 $("record").onclick = () => openRecorder();
-const adaptiveUnavailable = "Khi ghi xong, hãy khởi động lại bộ ghi và máy chủ web để dùng tự điều chỉnh chất lượng.";
-function updateAdaptive(input, quality) {
-  input.closest(".adaptiveOption").hidden = input.disabled =
-    !["best", "hd", "sd"].includes(quality);
-}
 function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   const title = readOnly ? "Cấu hình đang ghi @" + initialChannel
     : plan ? "Cấu hình tự ghi @" + initialChannel : "Ghi TikTok LIVE";
@@ -1966,14 +2060,20 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   form.elements.when.value = when;
   $("recordDisk").textContent = $("disk").textContent || "Trên máy";
   $("recordDisk").title = $("storage").title;
+  function fillConfig(config) {
+    const videoMode = hasVideo(config.quality);
+    form.elements.mode.value = videoMode ? "video" : config.quality;
+    quality.value = videoMode ? config.quality : "best";
+    $("adaptive").checked = !!config.adaptive;
+    $("previewMinutes").value = config.quality === "none" ? config.previewMinutes ?? 10 : recordingDefaults.previewMinutes;
+    $("interval").value = videoMode ? config.interval : recordingDefaults.interval;
+    updateMode();
+  }
+  quality.onchange = updateMode;
+  let selectedUser = initialChannel?.toLowerCase();
+  fillConfig(plan || channelConfig(selectedUser));
   if (plan) {
     form.classList.add(readOnly ? "viewRecording" : "editAuto");
-    const video = !["audio", "none"].includes(plan.quality);
-    form.elements.mode.value = video ? "video" : plan.quality;
-    if (video) {
-      quality.value = plan.quality;
-      $("interval").value = plan.interval;
-    }
     for (const key of ["start", "end"]) {
       if (!plan[key]) continue;
       if (key === "end") $("limitTime").checked = true;
@@ -1986,23 +2086,16 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     form.querySelector("footer button i, footer button svg").outerHTML = icon("check");
     icons();
   }
-  $("adaptive").checked = !!plan?.adaptive;
-  quality.onchange = updateMode;
   function updateMode() {
     const mode = form.elements.mode.value;
     updateAdaptive($("adaptive"), mode === "video" ? quality.value : mode);
+    $("previewSettings").hidden = $("previewMinutes").disabled = mode !== "none";
     $("captureSettings").hidden =
       $("interval").disabled =
       quality.disabled =
         mode !== "video";
-    $("qualityHint").textContent = {
-      video: "Lưu video có âm thanh, tương tác và thống kê.",
-      audio: "Lưu âm thanh M4A, tương tác và thống kê. Tự chụp một ảnh bìa khi kết nối.",
-      none: "Lưu tương tác và thống kê. Tự chụp một ảnh bìa khi kết nối.",
-    }[mode];
   }
   for (const radio of form.elements.mode) radio.onchange = updateMode;
-  updateMode();
   const input = $("accounts");
   if (initialChannel) input.value = "@" + initialChannel;
   input.readOnly = !!plan;
@@ -2045,6 +2138,17 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
   }
   let query = "";
+  function selectAccount() {
+    const key = recorderAccount().match(accountPattern)?.[1].toLowerCase();
+    if (key !== selectedUser) {
+      const config = channelConfig(key);
+      // Preserve manual choices when entering a new name without a saved config.
+      if (config !== recordingDefaults || channelConfig(selectedUser) !== recordingDefaults)
+        fillConfig(config);
+      selectedUser = key;
+    }
+    updateSelection();
+  }
   function updateSelection() {
     const key = recorderAccount().match(accountPattern)?.[1].toLowerCase();
     let found = false;
@@ -2070,7 +2174,7 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   input.oninput = () => {
     $("err").textContent = "";
     query = searchText(recorderAccount().replace(/^@/, ""));
-    updateSelection();
+    selectAccount();
     quickChannels.scrollTop = 0;
   };
   quickChannels.onclick = (e) => {
@@ -2079,20 +2183,12 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     input.value = "@" + channels.get(channel);
     $("err").textContent = "";
     query = "";
-    updateSelection();
+    selectAccount();
   };
   function timing() {
     const mode = form.elements.when.value;
     $("startField").hidden = $("startAt").disabled = mode !== "timer";
     $("endField").hidden = $("endAt").disabled = !$("limitTime").checked;
-    $("timingHint").textContent = plan
-      ? "Cấu hình áp dụng cho lần ghi tiếp theo."
-      : {
-      now: "Giữ terminal bộ ghi mở. Bạn có thể tắt máy chủ web.",
-      timer:
-        "Từ giờ đã chọn, kiểm tra mỗi phút và ghi phiên LIVE đầu tiên. Dùng giờ trên máy.",
-      auto: "Kiểm tra mỗi phút và ghi mỗi khi kênh lên LIVE. Chọn Dừng để tắt tự ghi.",
-    }[mode];
     submit.querySelector("span").textContent = plan ? "Lưu cấu hình" : {
       now: "Bắt đầu ghi",
       timer: "Đặt lịch ghi",
@@ -2144,7 +2240,8 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
         timingParams.set(key, new Date(field.value).getTime());
     }
     const account = recorderAccount();
-    if (!accountPattern.test(account)) {
+    const user = account.match(accountPattern)?.[1];
+    if (!user) {
       $("err").textContent = invalidChannel;
       input.focus();
       return;
@@ -2155,10 +2252,13 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     $("err").textContent = "";
     timingParams.set("name", account);
     timingParams.set("interval", $("interval").disabled ? "0" : $("interval").value);
+    if (mode === "none") timingParams.set("previewMinutes", $("previewMinutes").value);
     timingParams.set("quality", selectedQuality);
     timingParams.set("adaptive", adaptive);
     try {
-      await api((plan ? "/updateAuto?" : "/start?") + timingParams, true);
+      const result = await api((plan ? "/updateAuto?" : "/start?") + timingParams, true);
+      if (result.warning) channelErrors.set(user.toLowerCase(), result.warning);
+      else channelErrors.delete(user.toLowerCase());
       if (form.isConnected && modal.open) {
         modal.close();
         if (!plan) {
@@ -2212,8 +2312,19 @@ async function refresh() {
       if (session.displayName && !recordedNames.has(user)) recordedNames.set(user, session.displayName);
       if (session.avatar && !ownerPhotos.has(user)) ownerPhotos.set(user, session.avatar);
     }
+    let importWarning = "";
+    if (next.recordingSettings && !prev.recordingSettings) {
+      try {
+        next.recordingSettings = await importRecordingSettings(next.recordingSettings);
+      } catch {
+        importWarning = "Chưa chuyển được cấu hình ghi cũ. Dữ liệu vẫn còn trong trình duyệt.";
+      }
+      if (token !== tick) return;
+    }
+    applyDefaults(next.recordingSettings?.defaults);
     state = next;
-    if (!switching) $("warning").textContent = "";
+    updateStorage();
+    if (!switching) $("warning").textContent = importWarning;
     $("recorderNotice").hidden = state.recorderOnline !== false;
     $("status").classList.toggle("offline", state.recorderOnline === false);
     $("status").textContent =
@@ -2225,7 +2336,7 @@ async function refresh() {
     if (!$("library").hidden) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
     } else if (
-      id &&
+      !$("panel").hidden && id &&
       !switching &&
       (state.active.includes(id) ||
         prev.active?.includes(id) ||
@@ -2643,6 +2754,9 @@ function updateMedia(media, rows) {
   if ($("studio").hidden) return;
   const base = "/media/" + id + "/";
   $("prepare").hidden = media.ready || active || busy;
+  $("prepare").textContent = recordingDefaults.interval
+    ? `Tạo bản phát và ảnh mỗi ${recordingDefaults.interval} giây`
+    : "Tạo bản phát";
   $("playStatus").title = parts.length
     ? parts.length + " lần ghi cùng phòng"
     : "";
@@ -2691,7 +2805,7 @@ $("prepare").onclick = async () => {
   try {
     const target = id;
     for (const p of parts.length ? parts.filter((p) => p.videoOffset !== null && !p.ready) : [{ id }])
-      await api("/prepare?id=" + p.id, true);
+      await api("/prepare?" + new URLSearchParams({ id: p.id, interval: recordingDefaults.interval }), true);
     if (id === target && !$("panel").hidden) await load(target);
   } catch {
     $("playStatus").textContent = "Không tạo được bản phát";
@@ -2791,34 +2905,6 @@ $("capture").onclick = () => {
 };
 let viewMode = "chapters",
   chapterKey = "";
-function configureChapters() {
-  openBox(
-    "Chia đoạn quản lý",
-    `<p>Mỗi phiên được chia thành các đoạn liên tiếp để dễ tìm và xem lại. Đổi thời lượng sẽ cập nhật mọi phiên, giữ nguyên các bản ghi gốc.</p>
-    <form id="intervalForm"><label>Độ dài mỗi đoạn (phút)<input id="minutes" type="number" min="1" max="999" required value="${segmentMinutes}"></label>
-    <button class="primary">Áp dụng</button></form>`,
-  );
-  $("intervalForm").onsubmit = (e) => {
-    e.preventDefault();
-    segmentMinutes = Number($("minutes").value);
-    localStorage.setItem("liveMinutes", segmentMinutes);
-    modal.close();
-    chapterSettings();
-    if ($("panel").hidden) library();
-    else {
-      drawTimeline();
-      feed();
-    }
-  };
-}
-function chapterSettings() {
-  for (const b of document.querySelectorAll(".segmentConfig")) {
-    b.innerHTML = icon("sliders-horizontal") + segmentMinutes + " phút / đoạn";
-    b.onclick = configureChapters;
-  }
-  icons();
-}
-chapterSettings();
 function chapters() {
   const key = [id, segmentMinutes, spanMs, viewMode, parts.length].join("/");
   if (key === chapterKey) return;
@@ -2882,11 +2968,12 @@ function setupTimeline(media) {
   const quality = currentLive(id)?.quality;
   const journal = quality === "audio" || quality === "none";
   timelineMedia = journal
-    ? { journal: true, frames: [], interval: 0 }
+    ? { journal: true, frames: media?.frames ?? [], interval: 0 }
     : media?.ready && !$("studio").hidden
       ? media
       : null;
   $("timeline").classList.toggle("journal", journal);
+  $("timeline").classList.toggle("hasPreviews", journal && !!media?.frames?.length);
   rail.setAttribute("aria-label", journal ? "Chọn mốc thời gian" : "Tua video");
   const lane = $("recordLaneName");
   const mode = journal ? quality : "video";
@@ -3481,6 +3568,8 @@ function saveRoute(push = false) {
   put("q", $("lookup").value);
   put("kind", $("kind").value, "all");
   put("order", $("order").value, "new");
+  const settings = !$("settingsPage").hidden;
+  if (settings) params.set("page", "settings");
   const reviewing = !$("panel").hidden && id;
   if (reviewing) {
     params.set("live", id);
@@ -3501,7 +3590,7 @@ function saveRoute(push = false) {
     }
   }
   document.title =
-    (reviewing ? "@" + name(id) : "Thư viện") + " · LiveRecorder";
+    (settings ? "Cài đặt" : reviewing ? "@" + name(id) : "Thư viện") + " · LiveRecorder";
   const url = location.pathname + (params.size ? "?" + params : "");
   if (url !== location.pathname + location.search)
     window.history[push ? "pushState" : "replaceState"](null, "", url);
@@ -3555,7 +3644,7 @@ async function restoreRoute() {
     }
     if (params.has("period")) changePeriod(params.get("period"));
   } else {
-    showLibrary();
+    showPage(params.get("page") === "settings");
     if (key)
       $("warning").textContent = "Không tìm thấy phiên. Kiểm tra ổ lưu trữ.";
   }

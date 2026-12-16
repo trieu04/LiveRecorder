@@ -50,6 +50,16 @@ Web vẫn cho xem Thư viện khi bộ ghi tắt và tự kết nối khi bộ g
 
 Chạy `node tests/e2e/check.mjs` khi máy chủ đang mở ở cổng mặc định để kiểm tra giao diện với Chrome trên macOS.
 
+## Cài đặt
+
+Trong **Cài đặt → Ghi và xem lại**, chọn nội dung mặc định, chu kỳ chụp ảnh và độ dài mỗi đoạn, rồi bấm **Lưu mặc định**. LiveRecorder lưu mặc định và cấu hình từng kênh trong `.recorder/recording-settings.json` trên máy chạy ứng dụng. Mọi trình duyệt kết nối tới cùng máy chủ dùng chung các cấu hình này. Ban đầu ứng dụng chọn video chất lượng cao nhất, chụp ảnh mỗi 30 giây và chia đoạn xem lại mỗi 10 phút.
+
+Khi bộ ghi nhận yêu cầu ghi, đặt lịch hoặc cập nhật tự ghi, LiveRecorder nhớ nội dung ghi, chất lượng, tự điều chỉnh và chu kỳ ảnh tương ứng theo từng @username. **Ghi ngay**, **Tự động**, **Hẹn giờ** và **Cấu hình ghi** dùng lại lựa chọn gần nhất của kênh. Nhập tên hoặc dán liên kết kênh trong **Ghi phiên mới** cũng điền cấu hình này. Đóng hộp thoại mà chưa xác nhận sẽ giữ cấu hình cũ.
+
+Khi mở giao diện mới lần đầu, cấu hình cũ của trình duyệt được nhập vào ứng dụng nếu chưa có cấu hình tương ứng. Sau khi máy chủ xác nhận, trình duyệt xóa các khóa cấu hình ghi cũ.
+
+Kênh chưa có cấu hình riêng dùng mặc định chung. Mỗi lần ghi mới dùng ổ lưu đang chọn và giờ hẹn mới. Đổi mặc định giữ nguyên cấu hình riêng, phiên đang ghi và lịch đã tạo. Độ dài đoạn áp dụng cho cả thư viện khi xem lại, giữ nguyên tệp gốc.
+
 ## Chất lượng ghi
 
 Chọn **Chất lượng video** trong **Ghi phiên mới**. Mọi kênh trong cùng lượt ghi dùng chung lựa chọn. Với CLI, truyền chất lượng sau số giây giữa các ảnh, ví dụ `pnpm start @username 30 sd` hoặc `pnpm start @username 0 none`.
@@ -63,9 +73,9 @@ Chọn **Chất lượng video** trong **Ghi phiên mới**. Mọi kênh trong c
 | `audio` | Chỉ lưu âm thanh gốc vào audio.m4a, tải trong **Tệp gốc** |
 | `none` | Lưu tương tác và thống kê, không ghi video hay âm thanh |
 
-Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt chụp ảnh định kỳ và phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
+Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
 
-**Tự điều chỉnh chất lượng** mặc định tắt. Bật khi ghi, hoặc dùng `pnpm start @username 30 best --adaptive`. Bộ ghi chỉ đổi giữa các URL FLV riêng biệt có sẵn lúc kết nối, theo thứ tự FULL_HD → HD → SD1 → SD2, bắt đầu từ mức đã chọn. Nếu có ít hơn hai mức phù hợp, bộ ghi dùng cách chọn nguồn thông thường. Tên luồng không đảm bảo độ phân giải cụ thể.
+**Tự điều chỉnh chất lượng** mặc định tắt. Bật khi ghi hoặc trong cài đặt mặc định, hoặc dùng `pnpm start @username 30 best --adaptive`. Bộ ghi chỉ đổi giữa các URL FLV riêng biệt có sẵn lúc kết nối, theo thứ tự FULL_HD → HD → SD1 → SD2, bắt đầu từ mức đã chọn. Nếu có ít hơn hai mức phù hợp, bộ ghi dùng cách chọn nguồn thông thường. Tên luồng không đảm bảo độ phân giải cụ thể.
 
 Sau giai đoạn khởi động, nếu tốc độ ghi dưới 80% thời gian thực trong hai lần đo 10 giây liên tiếp, bộ ghi hạ một mức. Khi không có tiến triển trong 15 giây hoặc FFmpeg thoát, bộ ghi hạ mức hoặc kết nối lại ở mức cuối, tối đa 5 lần liên tiếp. Sau ít nhất 90 giây ổn định, bộ ghi thử tăng một mức. Mỗi lần đổi tạo tệp riêng trong cùng LIVE và có thể mất vài giây nội dung. Kết nối tương tác vẫn được giữ nếu còn hoạt động.
 
@@ -75,16 +85,20 @@ Khi cần hiển thị kênh đã lưu, ghim hoặc có lịch ghi, web tra cứ
 
 Trong **Thư viện → Quản lý kênh**, nhập một hoặc nhiều @username hoặc URL LIVE rồi chọn **Lưu kênh**. Bạn cũng có thể chọn **Lưu** cạnh một kênh gần đây hoặc đang có lịch. Chọn **Bỏ lưu** để gỡ kênh khỏi danh sách đã lưu trên trình duyệt. Thao tác này giữ nguyên lịch và bản ghi. Mục **Kênh** hiển thị chung các kênh đã lưu, đang có lịch, đang ghi hoặc được ghim. Bấm biểu tượng ghim trên thẻ hoặc trong **Quản lý kênh** để đưa kênh lên đầu danh sách. Bấm lại để bỏ ghim. Trạng thái ghim được lưu riêng trên trình duyệt, giữ nguyên khi tải lại trang và không thay đổi lịch ghi.
 
-Với **Âm thanh** và **Chỉ dữ liệu**, FFmpeg mở nhanh luồng video chất lượng thấp để lấy một khung hình làm ảnh bìa. Nếu không lấy được khung hình, ứng dụng thử dùng ảnh bìa của phòng. Thao tác này dùng thêm một ít băng thông và không lưu video. Biểu tượng tai nghe hoặc tài liệu vẫn hiển thị trên thẻ phiên. Phiên cũ không có video không thể chụp lại hình sau khi live kết thúc.
+Với **Âm thanh** hoặc **Chỉ dữ liệu** đã tắt lưu ảnh định kỳ, FFmpeg mở nhanh luồng video chất lượng thấp để lấy một khung hình làm ảnh bìa. Nếu không lấy được khung hình, ứng dụng thử dùng ảnh bìa của phòng. Thao tác này dùng thêm một ít băng thông và không lưu video. Biểu tượng tai nghe hoặc tài liệu vẫn hiển thị trên thẻ phiên. Phiên cũ không có video không thể chụp lại hình sau khi live kết thúc.
 
 ## Phát và chụp ảnh
 
-Trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đến 3600 giây. Mặc định là 30 giây, nhập 0 để tắt. Với CLI, chạy `pnpm start @username 15` để chụp mỗi 15 giây. Cần FFmpeg trong PATH.
+Với **Chỉ dữ liệu**, chọn **Kiểm tra ảnh LIVE mỗi (phút)** trong **Cài đặt → Ghi và xem lại** hoặc **Ghi phiên mới**. Mặc định là 10 phút. Nhập số nguyên từ 1 đến 1440 hoặc 0 để chỉ lưu ảnh bìa. Ví dụ CLI `pnpm start @username 0 none --preview-minutes=15` kiểm tra mỗi 15 phút.
+
+Bộ ghi lấy `square_cover_img` khi kết nối và kiểm tra lại thông tin cùng phòng theo chu kỳ. Khi mã ảnh thay đổi, FFmpeg tải ảnh từ CDN và lưu JPEG trong `media/preview-*.jpg` mà không mở luồng video. Nếu phòng thiếu ảnh lúc kết nối, bộ ghi thử dùng ảnh bìa phòng cho thẻ phiên. Nếu ảnh chưa thay đổi, thiếu hoặc tải lỗi, bộ ghi bỏ qua lượt đó và tiếp tục thu thập tương tác. Mốc trên timeline và trong `summary.json` là thời điểm lấy thông tin ảnh. TikTok có thể cập nhật ảnh chậm hơn diễn biến LIVE.
+
+Với **Video**, trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đến 3600 giây. Mặc định là 30 giây, nhập 0 để tắt. Với CLI, chạy `pnpm start @username 15` để chụp mỗi 15 giây. Cần FFmpeg trong PATH.
 
 - Video gốc vẫn là MKV. Trong thư mục con `media`, FFmpeg tạo danh sách phát HLS, các đoạn TS và ảnh JPEG từ khung hình đầu tiên rồi theo chu kỳ. Ảnh chỉ gồm nội dung video nguồn. Số thứ tự ảnh bắt đầu từ 0, nhân với chu kỳ để ra số giây gần đúng.
 - Bản phát HLS dùng thêm dung lượng, thường xấp xỉ một bản video nữa. Bản phát cũng giữ nguyên codec. Nếu trình duyệt không hỗ trợ, tải MKV trong **Tệp gốc**. Phát trực tiếp có độ trễ phụ thuộc kích thước đoạn và bộ đệm.
 - Bấm trên dải ảnh của timeline hoặc thời gian tương tác để tua. **Chụp ảnh** tải khung hình hiện tại xuống máy.
-- Với bản ghi cũ chưa có HLS, chọn **Tạo bản phát và ảnh mỗi 30 giây** khi đã ghi xong.
+- Với bản ghi cũ chưa có HLS, chọn **Tạo bản phát** khi đã ghi xong. Chu kỳ chụp ảnh lấy từ cài đặt mặc định của LiveRecorder.
 
 ## Hẹn giờ và tự ghi
 
@@ -108,7 +122,7 @@ Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ ph
 
 ## Ổ lưu trữ và xóa phiên
 
-Trong **Thư viện → Nơi lưu**, chọn ổ ngoài, nhập **Thư mục trên ổ** rồi bấm **Lưu cấu hình**. Nhập đường dẫn tính từ gốc ổ, ví dụ `ProgramData/LiveRecorder`. Ứng dụng tự thêm thư mục con `recordings` và hiển thị đường dẫn đầy đủ trước khi lưu.
+Trong **Cài đặt → Lưu trữ → Nơi lưu**, chọn ổ ngoài, nhập **Thư mục trên ổ** rồi bấm **Lưu cấu hình**. Nhập đường dẫn tính từ gốc ổ, ví dụ `ProgramData/LiveRecorder`. Ứng dụng tự thêm thư mục con `recordings` và hiển thị đường dẫn đầy đủ trước khi lưu.
 
 Web và CLI dùng chung cấu hình trong `storage.local.json`. Mỗi ổ có thư mục riêng. Đổi thư mục chỉ áp dụng cho các phiên và lịch mới. Thư viện vẫn đọc các thư mục đã dùng trên ổ và các bản ghi trên máy. Nếu ổ đã chọn bị tháo, cần gắn lại hoặc đổi nơi lưu trước khi ghi. Không tháo ổ trong lúc đang ghi.
 
@@ -161,7 +175,7 @@ FFmpeg trích âm thanh cục bộ từ video.mkv. ShazamKit gửi dấu vân ta
 
 - Thư viện gộp các lần ghi cùng tài khoản và ID phòng TikTok thành một phiên ngay khi nhận sự kiện `connected`, kể cả khi đang ghi, chỉ ghi âm hoặc chỉ ghi dữ liệu. Mỗi lần ghi vẫn có thư mục riêng và có thể nằm trên ổ khác. Các lần ghi thiếu ID phòng hoặc có ID phòng khác nhau được hiển thị riêng.
 - Trong **Phòng xem**, trình phát nối các lần ghi theo thứ tự bắt đầu, bỏ qua thời gian không có video. Chọn **Lần ghi** để xem từng mốc nối và khoảng thời gian bị thiếu. Hàng **Đoạn ghi** hiển thị các mốc chia đoạn hoặc các lần ghi theo tab đang chọn. Những lần ghi liền nhau tạo thành một dải liên tục. Khoảng thiếu hình được để trống theo thời gian thực, ước tính từ giờ bắt đầu ghi và thời lượng HLS. Rê chuột vào khoảng trống để xem thời gian bị thiếu. Nếu chưa có bản phát, dùng nút tạo bản phát trong trình xem.
-- **Đoạn** chia riêng từng lần ghi thành các phần 10 phút. Nét đứt ngắn trên hàng Đoạn ghi phân cách các phần trong cùng một lần ghi. Bấm **10 phút / đoạn** để đổi từ 1 đến 999 phút cho toàn thư viện trên trình duyệt này. Mỗi đoạn có mốc phát, giờ thực và số tương tác. Có thể lọc lịch sử theo đoạn đang xem.
+- **Đoạn** chia riêng từng lần ghi thành các phần 10 phút. Nét đứt ngắn trên hàng Đoạn ghi phân cách các phần trong cùng một lần ghi. Vào **Cài đặt → Ghi và xem lại** để đổi từ 1 đến 999 phút cho toàn thư viện. Mỗi đoạn có mốc phát, giờ thực và số tương tác. Có thể lọc lịch sử theo đoạn đang xem.
 - Timeline dùng chung trục thời gian cho ảnh, các mẫu nhạc ShazamKit và tương tác. Mỗi hàng biểu đồ có thang riêng. Rê chuột để xem trước mốc thời gian, bấm hoặc kéo để tua. Phím trái/phải dịch một giây, giữ Shift để dịch 10 giây. Dùng nút thu phóng để xem chi tiết và bấm số lần phóng để xem lại toàn bộ phiên.
 - Phiên **Chỉ dữ liệu** và **Âm thanh** có timeline theo nhật ký, gồm các đoạn ghi và các hàng tương tác. Bấm mốc tương tác hoặc biểu đồ để di chuyển con trỏ. Với phiên âm thanh, tệp M4A nằm trong **Tệp gốc**. Di chuyển con trỏ trên timeline không phát âm thanh.
 - Bấm **Chọn vùng** rồi kéo theo một trong hai hướng, hoặc giữ Shift và kéo để lọc thẻ thống kê, biểu đồ và lịch sử tương tác. Tổng tim trong vùng là tổng số tim quan sát được qua các sự kiện. Combo quà tính tại mốc bắt đầu. **Bỏ chọn** hoặc phím Esc khi đang ở timeline sẽ khôi phục toàn phiên.

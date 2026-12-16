@@ -42,12 +42,15 @@ export function parseInterval(value = "30") {
   return Number(value);
 }
 
-export async function roomImages(dir, info, quality, signal, username) {
+export async function roomImages(dir, info, quality, signal, username, previews = false) {
   const out = join(dir, "media");
   const tasks = [username
     ? sessionAvatar(out, username, info.owner ?? {}, signal)
     : saveImage(out, "avatar.jpg", [avatarUrl(info.owner ?? {})], signal)];
-  if (quality === "none" || quality === "audio") {
+  if (quality === "none" && previews) {
+    if (!imageUrl(info.square_cover_img))
+      tasks.push(saveImage(out, "thumbnail.jpg", [imageUrl(info.cover)], signal));
+  } else if (quality === "none" || quality === "audio") {
     tasks.push(saveImage(out, "thumbnail.jpg", [
       selectSource(info.stream_url ?? {}, "low"),
       imageUrl(info.cover),

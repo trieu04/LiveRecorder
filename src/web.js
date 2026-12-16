@@ -4,12 +4,14 @@ import { createInterface } from "node:readline";
 import { imageUrl, interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions, recordingBytes } from "./storage.js";
 import { createServer } from "node:http";
+import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
+import { parsePreviewMinutes, previewFrames } from "./previews.js";
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
 const scanning = new Set();
@@ -21,6 +23,13 @@ await mkdir(root, { recursive: true, mode: 0o700 });
 const host = "127.0.0.1:" + (process.env.PORT || 7450);
 process.chdir(base);
 const cache = new Map();
+const running = await requestManager("list");
+const existing = [...(running.plans ?? []), ...running.jobs];
+if (existing.length) {
+  saveRecordingSettings({
+    channels: Object.fromEntries(existing.map(config => [config.name, config])),
+  }, true);
+}
 // Earlier journals stored avatar URLs only in the detailed interaction archive.
 async function restoreAvatars(dir, rows) {
   const bySequence = new Map();
@@ -117,7 +126,7 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
     ms: last.ms ?? 0,
     started: info?.birthtimeMs,
     avatar: hasAvatar ? "/media/" + id + "/avatar.jpg" : archived?.avatar,
-    thumb: (job ? frames.at(-1) : frames[0]) ??
+    thumb: previewFrames(entries).at(-1)?.file ?? (job ? frames.at(-1) : frames[0]) ??
       (entries.includes("thumbnail.jpg") ? "thumbnail.jpg" : undefined),
     viewers: job ? last.viewers : summary?.peakViewers,
     hearts: job ? last.hearts : summary?.lastTotalHearts,
@@ -180,7 +189,7 @@ const server = createServer(async (req, res) => {
       return res.end(photo);
     }
     const media = path.match(
-      /^\/media\/([\w.-]+)\/(avatar\.jpg|thumbnail\.jpg|play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
+      /^\/media\/([\w.-]+)\/(avatar\.jpg|thumbnail\.jpg|preview-\d{12}\.jpg|play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
     );
     if (media && ![".", ".."].includes(media[1])) {
       const session = indexSessions().get(media[1]);
@@ -224,9 +233,15 @@ const server = createServer(async (req, res) => {
       const dir = indexSessions().get(id)?.dir;
       if (!dir) return send({}, 404);
       if (!existsSync(join(dir, "video.mkv"))) return send({}, 404);
+      let interval;
+      try {
+        interval = parseInterval(url.searchParams.get("interval") ?? "30");
+      } catch (error) {
+        return send({ error: error.message }, 400);
+      }
       preparing.add(id);
       failed.delete(id);
-      prepare(dir, 30)
+      prepare(dir, interval)
         .catch(() => failed.add(id))
         .finally(() => {
           cache.delete(id);
@@ -236,6 +251,21 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST") {
       if (req.headers["x-recorder"] !== "1") return send({}, 403);
+      if (path === "/recording-settings" || path === "/import-recording-settings") {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1024 * 1024) return send({ error: "Cấu hình quá lớn." }, 413);
+        }
+        try {
+          const data = JSON.parse(body);
+          if (path === "/import-recording-settings") return send(saveRecordingSettings(data, true));
+          return send(saveRecordingSettings({ defaults: data }));
+        } catch (err) {
+          return send({ error: err.code ? "Không lưu được cấu hình ghi." : err.message }, 400);
+        }
+      }
       if (path === "/music") {
         const id = url.searchParams.get("id");
         const start = parseStart(url.searchParams.get("start"));
@@ -320,9 +350,10 @@ const server = createServer(async (req, res) => {
         )
       )
         return send({ error: "Kênh này đang được ghi" }, 409);
-      let interval, quality;
+      let interval, quality, previewMinutes;
       try {
         quality = parseQuality(url.searchParams.get("quality") ?? "best");
+        if (quality === "none") previewMinutes = parsePreviewMinutes(url.searchParams.get("previewMinutes") ?? "10");
         interval = ["none", "audio"].includes(quality)
           ? 0
           : parseInterval(url.searchParams.get("interval") ?? "30");
@@ -333,25 +364,24 @@ const server = createServer(async (req, res) => {
         const timing = schedule(url.searchParams);
         const adaptive = ["best", "hd", "sd"].includes(quality) &&
           url.searchParams.get("adaptive") === "true";
-        if (editing) {
-          const result = await requestManager("updateAuto", {
-            name, quality, adaptive, interval, ...timing,
-          });
-          return send(result, result.error ? 409 : 200);
+        const config = { quality, adaptive, interval, previewMinutes };
+        const job = { name, ...config, ...timing };
+        if (!editing) {
+          const { disk, options } = storage();
+          const folder = options.find((o) => o.name === disk)?.folder;
+          recordingRoot(disk, folder);
+          Object.assign(job, { disk, folder });
         }
-        const { disk, options } = storage();
-        const folder = options.find((o) => o.name === disk)?.folder;
-        recordingRoot(disk, folder);
-        const result = await requestManager("start", {
-          name,
-          quality,
-          adaptive,
-          interval,
-          disk,
-          folder,
-          ...timing,
-        });
-        return send(result, result.error ? 409 : 200);
+        const result = await requestManager(editing ? "updateAuto" : "start", job);
+        if (result.error) return send(result, 409);
+        try {
+          saveRecordingSettings({ channels: { [name]: config } });
+        } catch (error) {
+          // The recorder already accepted the request. Do not prompt a duplicate start.
+          console.error("Không lưu được cấu hình kênh", error.message);
+          return send({ ...result, warning: "Đã nhận yêu cầu ghi nhưng không lưu được cấu hình kênh." });
+        }
+        return send(result);
       } catch (e) {
         return send({ error: e.message }, 400);
       }
@@ -393,14 +423,15 @@ const server = createServer(async (req, res) => {
         }
         return send({
           ids,
+          recordingSettings: readRecordingSettings(),
           supportsQuality: true,
           supportsAdaptive: !!snapshot.supportsAdaptive,
           active: [...jobs.keys()],
           recorderOnline: snapshot.online,
           plans: snapshot.plans,
           recordingConfigs: Object.fromEntries(
-            snapshot.jobs.map(({ id, mode, start, end, quality, adaptive, interval, disk, folder }) =>
-              [id, { mode, start, end, quality, adaptive, interval, disk, folder }],
+            snapshot.jobs.map(({ id, mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }) =>
+              [id, { mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }],
             ),
           ),
           deadlines: Object.fromEntries(
@@ -451,7 +482,7 @@ const server = createServer(async (req, res) => {
               ? await musicData(dir)
               : null,
           ready: entries.includes("play.m3u8"),
-          frames: entries.filter((f) => /^frame-\d{6,}\.jpg$/.test(f)).sort(),
+          frames: entries.filter((f) => /^frame-\d{6,}\.jpg$/.test(f)).sort().concat(previewFrames(entries)),
           busy: preparing.has(id),
           failed: failed.has(id),
         },

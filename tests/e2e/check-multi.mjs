@@ -172,9 +172,20 @@ try {
     1,
   );
   await p.click("#archive");
+  await p.click("#settingsTab");
+  assert.equal(await p.inputValue("#defaultInterval"), "30");
+  await p.fill("#defaultInterval", "45");
+  assert.deepEqual((await p.locator("#defaultQuality option").allTextContents()).slice(0, 4),
+    ["FULL_HD", "HD", "SD1", "SD2"]);
+  await p.selectOption("#defaultQuality", "hd");
+  assert.equal(await p.isChecked("#defaultAdaptive"), false);
+  await p.check("#defaultAdaptive");
+  await p.click("#savePreferences");
+  await p.getByText("Đã lưu trong LiveRecorder.").waitFor();
   await p.click("#storage");
   await p.click("#applyStorage");
   await p.waitForSelector("dialog", { state: "hidden" });
+  await p.click("#archive");
   await p.click(".trash");
   await p.click("#cancelErase");
   await p.check("#all");
@@ -199,9 +210,13 @@ try {
   assert.ok(await p.isEnabled("#interval"));
   await p.check('input[value="none"]');
   assert.ok(await p.isHidden("#interval"));
+  assert.equal(await p.inputValue("#previewMinutes"), "10");
+  await p.fill("#previewMinutes", "7");
   await p.click("form button[type=submit]");
   const stats = p.locator(".channel").filter({ hasText: "@stats" });
   await stats.locator(".live").waitFor();
+  const cfg = (await (await fetch(url + "/sessions")).json()).recordingConfigs;
+  assert.equal(Object.values(cfg).find(c => c.quality === "none").previewMinutes, 7);
   assert.match(await stats.innerText(), /Mây <live>/);
   await stats.locator(".end").click();
   await p.click("dialog .stop");
@@ -229,7 +244,11 @@ try {
   assert.equal(await p.locator("#saveChannels").count(), 0);
   await p.locator("[data-channel=offline]").getByText("Tên offline").waitFor();
   assert.match(await p.innerText("[data-channel=offline]"), /^@offline\s*Tên offline/);
+  await p.fill("#accounts", "https://www.tiktok.com/@StaTs/live");
+  assert.ok(await p.isChecked('input[value="none"]'));
+  assert.equal(await p.inputValue("#previewMinutes"), "7");
   await p.fill("#accounts", "ten OFF");
+  assert.ok(await p.isChecked('input[value="video"]'));
   assert.ok(await p.isVisible("[data-channel=offline]"));
   assert.ok(await p.isHidden("[data-channel=quick]"));
   await p.fill("#accounts", "");
@@ -239,10 +258,9 @@ try {
   assert.equal(await p.inputValue("#accounts"), "@offline");
   await p.click("#closeDialog");
   await p.click("[data-timer=offline]");
-  assert.deepEqual(await p.locator("#quality option").allTextContents(),
-    ["FULL_HD", "HD", "SD1", "SD2"]);
-  assert.equal(await p.isChecked("#adaptive"), false);
-  await p.check("#adaptive");
+  assert.equal(await p.inputValue("#interval"), "45");
+  assert.equal(await p.inputValue("#quality"), "hd");
+  assert.ok(await p.isChecked("#adaptive"));
   await p.selectOption("#quality", "low");
   assert.ok(await p.isHidden("#adaptive"));
   await p.selectOption("#quality", "hd");
@@ -269,15 +287,19 @@ try {
   assert.doesNotMatch(await timerCard.innerText(), /lịch|Hẹn giờ/);
   await p.click("[data-configure=offline]");
   await p.check('input[value="none"]');
+  await p.fill("#previewMinutes", "0");
   await p.click("#recordForm button[type=submit]");
   await timerCard.getByText("Chỉ dữ liệu").waitFor();
   await p.click("[data-configure=offline]");
   assert.ok(await p.isChecked('input[value="none"]'));
+  assert.equal(await p.inputValue("#previewMinutes"), "0");
   await p.click("#closeDialog");
   await p.click("[data-cancel=offline]");
   await p.waitForSelector("[data-auto=offline]:enabled");
   await p.click("#record");
   await p.fill("#accounts", "@offline");
+  assert.ok(await p.isChecked('input[value="none"]'));
+  assert.equal(await p.inputValue("#previewMinutes"), "0");
   await p.check('input[value="auto"]');
   await p.click("form button[type=submit]");
   await p.waitForSelector("[data-cancel=offline]");
@@ -357,8 +379,39 @@ try {
     after.sessions.find((s) => s.id.startsWith("timed-")).status,
     "saved",
   );
+  await p.click("[data-timer=quick]");
+  await p.fill("#interval", "27");
+  await p.fill("#startAt", "2099-01-01T10:00");
+  await p.click("#recordForm button[type=submit]");
+  await p.click("[data-cancel=quick]");
+  await p.waitForSelector("[data-start=quick]:enabled");
+  await p.reload();
   await p.click("[data-configure=quick]");
   assert.equal(await p.inputValue("#accounts"), "@quick");
+  assert.equal(await p.inputValue("#interval"), "27");
+  assert.ok(await p.isChecked('input[value="now"]'));
+  assert.equal(await p.inputValue("#startAt"), "");
+  const other = await browser.newPage();
+  await other.addInitScript(() => {
+    localStorage.setItem("liveQuality", "audio");
+    localStorage.setItem("liveChannelConfig:quick", JSON.stringify({ quality: "none" }));
+    localStorage.setItem("liveChannelConfig:legacy", JSON.stringify({ quality: "none", previewMinutes: 17 }));
+  });
+  await other.goto(url);
+  await other.click("#record");
+  assert.equal(await other.inputValue("#quality"), "hd");
+  await other.fill("#accounts", "@QUICK");
+  assert.equal(await other.inputValue("#interval"), "27");
+  await other.fill("#accounts", "@stats");
+  assert.equal(await other.inputValue("#previewMinutes"), "7");
+  await other.fill("#accounts", "@legacy");
+  assert.equal(await other.inputValue("#previewMinutes"), "17");
+  assert.equal(await other.evaluate(() => localStorage.getItem("liveChannelConfig:legacy")), null);
+  assert.equal(await other.evaluate(() => localStorage.getItem("liveQuality")), null);
+  await other.close();
+  assert.deepEqual((await listingNow()).recordingSettings.channels.quick,
+    { quality: "hd", interval: 27, adaptive: true });
+  await p.fill("#interval", "39");
   await p.click("#closeDialog");
   const quick = p.locator('#favoriteGrid [data-key="quick"]');
   const beforeStart = await quick.elementHandle();
@@ -369,6 +422,9 @@ try {
   assert.equal(await quick.locator(".end").count(), 1);
   await quick.locator("[data-configure=quick]").click();
   assert.ok(await p.isChecked('input[value="now"]'));
+  assert.equal(await p.inputValue("#interval"), "27");
+  assert.ok(await p.isChecked("#adaptive"));
+  assert.equal(await p.inputValue("#quality"), "hd");
   assert.ok(await p.isDisabled("#recordForm button[type=submit]"));
   await p.click("#closeDialog");
   assert.ok((await listingNow()).active.some((id) => id.startsWith("quick-")));

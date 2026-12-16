@@ -40,7 +40,8 @@ try {
           { type: "like", likes: 8, ms: 720000 },
           { type: "stop", ms: 1200000 },
         ],
-        media: { ready: false, frames: [], interval: 0 },
+        media: { ready: false, interval: 0, frames: route.request().url().includes("none-")
+          ? [{ file: "preview-000000600000.jpg", ms: 600000 }] : [] },
       },
     }),
   );
@@ -69,7 +70,12 @@ try {
     );
     assert.ok(await page.isHidden("#studio"));
     assert.equal(await page.locator("#layers .bars").count(), 4);
-    assert.equal(await page.locator(".laneNames span:visible").count(), 6);
+    assert.equal(await page.locator(".laneNames span:visible").count(), quality === "none" ? 7 : 6);
+    if (quality === "none") {
+      const img = page.locator("#layers .film img");
+      await img.waitFor();
+      assert.equal(await img.evaluate(el => el.style.left), "50%");
+    }
     assert.equal(await page.locator("#chapters button").count(), 2);
     await page.locator(".stamp").first().click();
     assert.match(await page.innerText("#position"), /00:12:00/);

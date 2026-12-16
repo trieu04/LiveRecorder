@@ -113,11 +113,15 @@ try {
   await p.waitForSelector(".session");
   assert.equal(await p.locator(".session").count(), 1);
   assert.match(await p.innerText(".session"), /Đã nối 3 lần ghi/);
-  await p.click(".collection .segmentConfig");
+  await p.click("#settingsTab");
   assert.equal(await p.inputValue("#minutes"), "10");
   await p.fill("#minutes", "1");
-  await p.click("#intervalForm button");
+  await p.click("#savePreferences");
+  await p.getByText("Đã lưu trong LiveRecorder.").waitFor();
   await p.reload();
+  await p.waitForSelector("#settingsPage");
+  assert.equal(await p.inputValue("#minutes"), "1");
+  await p.click("#archive");
   await p.selectOption("#kind", "joined");
   let unlock;
   const wait = new Promise((resolve) => (unlock = resolve));

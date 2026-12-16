@@ -1,3 +1,4 @@
+import { previewFrames } from "./previews.js";
 import { interaction, archiveMessage, addParticipant } from "./participants.js";
 import {
   appendFileSync,
@@ -200,6 +201,10 @@ export async function analyze(dir) {
             };
           })
       : [];
+  if (start !== null && !videoStartedAt && existsSync(join(dir, "media"))) {
+    for (const { file, ms } of previewFrames(readdirSync(join(dir, "media"))))
+      frames.push({ file, offsetMs: ms, at: new Date(start + ms).toISOString() });
+  }
   const people = [...participants.values()].sort(
     (a, b) => b.interactions - a.interactions,
   );

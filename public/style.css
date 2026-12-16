@@ -787,28 +787,58 @@ button:disabled {
   background: #e7e9f0;
   cursor: default;
 }
-#volume,
-#applyStorage {
-  width: 100%;
-}
-#folderField label {
-  display: block;
-  min-height: 0;
-  background: none;
-  border: none;
-  padding: 0;
+#storageForm p {
+  color: var(--muted);
   font-size: 13px;
+  line-height: 1.6;
+  margin: 0 0 18px;
+}
+#storageForm label {
+  display: block;
+  margin: 16px 0 7px;
+  min-height: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  border: 0;
+  padding: 0;
+}
+#volume, #diskFolder {
+  width: 100%;
+  margin: 0;
+  height: 44px;
+  border: 1px solid #d8dbe8;
+  border-radius: 9px;
+  font-size: 14px;
 }
 #diskFolder {
-  padding: 10px;
-  border: 1px solid #dce0ec;
-  border-radius: 9px;
+  padding: 0 10px;
 }
-#folder {
-  font-size: 13px;
-  overflow-wrap: anywhere;
+.folderPreview {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  background: #f6f7fb;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
 }
+#storageForm #err {
+  margin: 12px 0 0;
+}
+#storageForm #err:empty { display: none; }
+#storageForm footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+}
+#storageForm button { width: auto; }
 .eraseList {
   max-height: 35vh;
   overflow: auto;
@@ -991,10 +1021,6 @@ aside h2 {
   font-size: 28px;
   overflow-wrap: anywhere;
 }
-.segmentConfig {
-  font-size: 13px;
-  flex: none;
-}
 #overview {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1125,10 +1151,6 @@ aside h2 {
   min-height: 0;
   position: relative;
   padding: 10px;
-}
-#navigator .segmentConfig {
-  color: var(--p);
-  margin-top: 8px;
 }
 .tabs {
   display: flex;
@@ -1403,10 +1425,6 @@ aside h2 {
   accent-color: var(--p);
   cursor: pointer;
 }
-#minutes {
-  margin: 0 0 0 auto;
-  width: 86px;
-}
 #studio .border:hover {
   color: #4028a2;
 }
@@ -1420,8 +1438,11 @@ button:focus-visible {
 #timeline.journal {
   --tracks: 30px 27px repeat(4, 26px);
 }
-#timeline.journal .laneNames :is(.film, .songs),
-#timeline.journal #layers :is(.film, .songs) {
+#timeline.journal.hasPreviews {
+  --tracks: 30px 27px 54px repeat(4, 26px);
+}
+#timeline.journal:not(.hasPreviews) :is(.laneNames, #layers) .film,
+#timeline.journal :is(.laneNames, #layers) .songs {
   display: none;
 }
 #timeline {
@@ -2429,28 +2450,28 @@ button:focus-visible {
 }
 
 /* New recording dialog */
-dialog:has(#recordForm, #channelManager) {
+dialog:has(#recordForm, #channelManager, #storageForm) {
   width: min(540px, 95vw);
   max-height: 94dvh;
   padding: 0;
   box-shadow: 0 24px 90px #17113b38;
   scroll-padding-bottom: 86px;
 }
-dialog:has(#recordForm, #channelManager)::backdrop {
+dialog:has(#recordForm, #channelManager, #storageForm)::backdrop {
   background: #15183370;
   backdrop-filter: blur(4px);
 }
-dialog:has(#recordForm, #channelManager) > section {
+dialog:has(#recordForm, #channelManager, #storageForm) > section {
   padding: 18px 24px;
   border-bottom: 1px solid var(--line);
 }
-dialog:has(#recordForm, #channelManager) #heading {
+dialog:has(#recordForm, #channelManager, #storageForm) #heading {
   display: flex;
   gap: 12px;
   align-items: center;
   font-size: 20px;
 }
-dialog:has(#recordForm, #channelManager) #heading svg {
+dialog:has(#recordForm, #channelManager, #storageForm) #heading svg {
   width: 42px;
   height: 42px;
   padding: 9px;
@@ -2458,13 +2479,13 @@ dialog:has(#recordForm, #channelManager) #heading svg {
   background: #f0ecff;
   border-radius: 13px;
 }
-dialog:has(#recordForm, #channelManager) #closeDialog {
+dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog {
   min-width: 44px;
   min-height: 44px;
   border-radius: 10px;
   color: #666d83;
 }
-dialog:has(#recordForm, #channelManager) #closeDialog:hover {
+dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
   background: #f5f4fa;
   color: var(--p);
 }
@@ -2741,6 +2762,13 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   outline: 2px solid var(--p);
   outline-offset: 3px;
 }
+#previewSettings {
+  margin-top: 18px;
+}
+#previewSettings small {
+  display: block;
+  margin-top: 6px;
+}
 #captureSettings {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -2814,7 +2842,7 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   width: 18px;
 }
 @media (max-width: 520px) {
-  dialog:has(#recordForm, #channelManager) > section,
+  dialog:has(#recordForm, #channelManager, #storageForm) > section,
   .recordFields,
   #recordForm footer {
     padding: 14px 16px;
@@ -2853,11 +2881,11 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   }
 }
 @media (max-width: 380px) {
-  dialog:has(#recordForm, #channelManager) #heading {
+  dialog:has(#recordForm, #channelManager, #storageForm) #heading {
     font-size: 16px;
     gap: 8px;
   }
-  dialog:has(#recordForm, #channelManager) #heading svg {
+  dialog:has(#recordForm, #channelManager, #storageForm) #heading svg {
     width: 34px;
     height: 34px;
     padding: 6px;
@@ -2945,7 +2973,7 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   line-height: 1.45;
 }
 .cardName small {
@@ -3193,7 +3221,13 @@ button.pinChannel[aria-pressed="true"] {
   min-width: 0;
   text-align: left;
   overflow-wrap: anywhere;
+      white-space: nowrap;
+    overflow: hidden;
+  text-overflow: clip;
   line-height: 1.35;
+}
+.ownerLabel bdi {
+
 }
 .ownerLabel small {
   display: block;
@@ -3201,6 +3235,94 @@ button.pinChannel[aria-pressed="true"] {
   font-weight: 400;
   letter-spacing: normal;
   color: var(--muted);
+}
+
+#settingsPage {
+  max-width: 880px;
+  margin: 0 auto 40px;
+}
+#settingsPage h1 {
+  font-size: 28px;
+}
+#settingsPage article {
+  margin-top: 18px;
+}
+#settingsPage h2, .settingActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#settingsPage h2 svg, .settingActions span {
+  color: var(--p);
+}
+#settingsPage p, #settingsPage small, .settingActions span {
+  font-size: 13px;
+  line-height: 1.6;
+}
+#settingsPage p, #settingsPage small {
+  color: var(--muted);
+}
+.settingFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+.settingFields label {
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  display: grid;
+  align-content: start;
+  font-weight: 600;
+  border: 0;
+  padding: 0;
+}
+.settingFields small {
+  font-weight: 400;
+}
+.settingFields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  margin: 0;
+  font-size: 14px;
+  border-color: #d8dbe8;
+  background-color: white;
+  font-weight: 400;
+}
+.settingFields select {
+  padding-right: 30px;
+}
+#storageForm :is(input, select):focus-visible,
+.settingFields :is(input, select):focus-visible {
+  outline: 2px solid var(--p);
+  outline-offset: 1px;
+}
+.settingFields input:disabled {
+  background: white;
+  color: var(--muted);
+}
+.settingActions {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.settingActions button {
+  width: auto;
+}
+#settingsPage #storage {
+  width: 100%;
+  margin: 0;
+  padding: 12px 16px;
+}
+@media (max-width: 680px) {
+  .settingFields { grid-template-columns: 1fr; }
+  nav { justify-content: space-between; gap: 0; }
+  nav button { font-size: 13px; gap: 5px; }
+}
+@media (max-width: 370px) {
+  nav button svg.lucide { display: none; }
 }
 
 .adaptiveOption {

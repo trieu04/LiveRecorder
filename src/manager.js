@@ -106,7 +106,11 @@ async function runManager() {
     const id = basename(dir);
     const child = spawn(
       process.execPath,
-      ["src/record.js", name, String(interval), quality, ...(config.adaptive ? ["--adaptive"] : [])],
+      [
+        "src/record.js", name, String(interval), quality,
+        ...(quality === "none" ? ["--preview-minutes=" + (config.previewMinutes ?? 10)] : []),
+        ...(config.adaptive ? ["--adaptive"] : []),
+      ],
       {
         env: { ...process.env, LIVE_RECORDER_DIR: dir },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -220,8 +224,8 @@ async function runManager() {
       if (plan?.config.mode !== "auto" || data.mode !== "auto")
         return { error: "Kênh không còn bật tự ghi" };
       const previous = plan.config;
-      const { quality, interval, end, adaptive } = data;
-      plan.config = { ...previous, quality, interval, end, adaptive };
+      const { quality, interval, previewMinutes, end, adaptive } = data;
+      plan.config = { ...previous, quality, interval, previewMinutes, end, adaptive };
       try {
         save();
       } catch {

@@ -9,11 +9,19 @@ function timestamp(value) {
   const d = new Date(n < 1e11 ? n * 1000 : n);
   if (Number.isFinite(d.getTime())) return d.toISOString();
 }
-function avatarUrl(user) {
-  for (const image of [user.avatarThumb, user.avatarMedium, user.avatarLarger, user.profilePictureUrl]) {
-    const urls = typeof image === "string" ? [image] : image?.urlList;
-    if (!Array.isArray(urls)) continue;
-    const url = urls.find((v) => typeof v === "string" && /^https:\/\//i.test(v) && URL.canParse(v));
+export function imageUrl(image) {
+  const urls = typeof image === "string" ? [image] : image?.urlList ?? image?.url_list;
+  if (Array.isArray(urls))
+    return urls.find((v) => typeof v === "string" && /^https:\/\//i.test(v) && URL.canParse(v));
+}
+
+export function avatarUrl(user = {}) {
+  for (const image of [
+    user.avatarThumb, user.avatar_thumb, user.avatarMedium, user.avatar_medium,
+    user.avatarLarge, user.avatarLarger, user.avatar_large, user.avatar_larger,
+    user.profilePictureUrl,
+  ]) {
+    const url = imageUrl(image);
     if (url) return url;
   }
 }

@@ -1,3 +1,4 @@
+import { account, avatarFile } from "./accounts.js";
 import { connection, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
 import { interaction } from "./participants.js";
@@ -142,6 +143,18 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://" + host);
     const path = url.pathname;
+    if (["/account", "/account/avatar"].includes(path) && req.method === "GET") {
+      const user = url.searchParams.get("user");
+      if (!/^\w[\w.]{0,63}$/.test(user ?? "")) return send({}, 400);
+      if (path === "/account") return send(await account(user));
+      const photo = await readFile(avatarFile(user)).catch(() => null);
+      if (!photo) return send({}, 404);
+      res.writeHead(200, {
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "private, max-age=604800",
+      });
+      return res.end(photo);
+    }
     const media = path.match(
       /^\/media\/([\w.-]+)\/(play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
     );

@@ -21,7 +21,7 @@ const quality=process.argv[4]
 if (quality !== 'none') writeFileSync(dir+'/video.mkv','test')
 else if (process.argv[3] !== '0') process.exit(1)
 const log=journal(dir,quality)
-log('connected',{viewerCount:12,totalLikeCount:321})
+log('connected',{displayName:'Mây <live>',viewerCount:12,totalLikeCount:321})
 const user={id:'9777777777777777777',displayId:'testviewer',nickname:'Viewer',avatarThumb:{urlList:['https://example.org/avatar?x=1&y=2']},followInfo:{followerCount:'1234'}}
 log('chat',{user,content:'<img src=x> test'})
 log('like',{user,count:9,total:'330'})
@@ -32,6 +32,7 @@ setInterval(()=>{},5000)
 await writeFile(
   join(root, "src/probe.js"),
   `
+  export async function accountProfile(name) { return { nickname: "Tên " + name }; }
   export async function isLive(name) { return name !== "offline"; }
 `,
 );
@@ -75,9 +76,18 @@ try {
   await once(recorder.stdout, "data");
   await p.waitForSelector("#recorderNotice", { state: "hidden" });
   await p.click("#record");
-  await p.fill("#accounts", "@test1\n@test2");
+  assert.equal(await p.getAttribute("#accounts", "type"), "text");
+  await p.fill("#accounts", "@test1, @test2");
+  await p.click("form button[type=submit]");
+  await p.waitForSelector("#err:not(:empty)");
+  assert.equal((await (await fetch(url + "/sessions")).json()).active.length, 0);
+  await p.fill("#accounts", "@test1");
   await p.click("form button[type=submit]");
   await p.waitForSelector(".channel .live");
+  await p.click("#record");
+  await p.fill("#accounts", "@test2");
+  await p.click("form button[type=submit]");
+  await p.locator(".channel .live").nth(1).waitFor();
   assert.equal(await p.locator(".channel").count(), 2);
   server.kill("SIGINT");
   await once(server, "close");
@@ -113,12 +123,10 @@ try {
     await p.inputValue("#accounts"),
     "https://www.tiktok.com/@Test1/live",
   );
-  await p.fill("#accounts", "@test1\nhttps://www.tiktok.com/@Test1/live");
-  assert.equal(await p.innerText("#channelCount"), "1 kênh");
   assert.ok(await p.locator("[data-channel=test2]").isDisabled());
   await p.fill("#accounts", "@other");
   await p.click("[data-channel=test1]");
-  assert.equal(await p.inputValue("#accounts"), "@other\n@test1");
+  assert.equal(await p.inputValue("#accounts"), "@test1");
   await p.click("#closeDialog");
   await p.click(".replay");
   await p.waitForSelector("#choose:not(:empty)");
@@ -181,6 +189,7 @@ try {
   await p.click("form button[type=submit]");
   const stats = p.locator(".channel").filter({ hasText: "@stats" });
   await stats.locator(".live").waitFor();
+  assert.match(await stats.innerText(), /Mây <live>/);
   await stats.locator(".end").click();
   await p.click("dialog .stop");
   await p.waitForSelector("#history .saved");
@@ -191,16 +200,29 @@ try {
   assert.match(await p.innerText("#choose"), /Đã lưu/);
   assert.ok(await p.isHidden("#studio"));
   await p.click("#archive");
-  await p.click("#record");
-  await p.fill("#accounts", "@offline");
+  await p.click("#manageChannels");
+  assert.equal(await p.locator("#recordForm").count(), 0);
+  await p.fill("#newChannels", "@offline, @quick, @Quick");
+  await p.click("#saveChannels");
+  assert.equal(await p.locator("#channelLists [data-forget]").count(), 2);
+  await p.click("[data-forget=quick]");
+  assert.equal(await p.innerText("#favoriteCount"), "2");
+  await p.fill("#newChannels", "@quick");
   await p.click("#saveChannels");
   await p.click("#closeDialog");
   await p.reload();
   await p.waitForSelector(".channel");
   await p.click("#record");
+  assert.equal(await p.locator("#saveChannels").count(), 0);
+  await p.locator("[data-channel=offline]").getByText("Tên offline").waitFor();
+  await p.click("[data-channel=quick]");
   await p.click("[data-channel=offline]");
+  assert.equal(await p.locator('[data-channel][aria-pressed="true"]').count(), 1);
   assert.equal(await p.inputValue("#accounts"), "@offline");
-  await p.check('input[value="timer"]');
+  await p.click("#closeDialog");
+  await p.click("[data-timer=offline]");
+  assert.equal(await p.inputValue("#accounts"), "@offline");
+  assert.ok(await p.isChecked('input[value="timer"]'));
   await p.check("#limitTime");
   await p.fill("#startAt", "2099-01-01T10:00");
   await p.fill("#endAt", "2099-01-01T09:00");
@@ -208,14 +230,77 @@ try {
   await p.waitForSelector("#err:not(:empty)");
   await p.fill("#endAt", "2099-01-01T11:00");
   await p.click("form button[type=submit]");
+  const timerCard = p.locator("#favoriteGrid article:has([data-cancel=offline])");
+  await timerCard.waitFor();
+  assert.equal(await p.locator("#favoriteGrid article").count(), 3);
+  assert.match(await timerCard.innerText(), /Hẹn giờ.*Từ .*10:00/s);
+  assert.match(await timerCard.innerText(), /Đến .*11:00/);
+  assert.equal(await timerCard.locator("[data-start]").count(), 0);
   await p.click("[data-cancel=offline]");
-  await p.waitForSelector("#plans", { state: "hidden" });
+  await p.waitForSelector("[data-start=offline]:enabled");
+  await p.click("[data-auto=offline]");
+  await p.waitForSelector("[data-cancel=offline]");
+  assert.equal(await p.innerText("[data-cancel=offline]"), "Tắt tự ghi");
+  assert.doesNotMatch(await timerCard.innerText(), /lịch|Hẹn giờ/);
+  await p.click("[data-configure=offline]");
+  await p.check('input[value="none"]');
+  await p.click("#recordForm button[type=submit]");
+  await timerCard.getByText("Chỉ dữ liệu").waitFor();
+  await p.click("[data-configure=offline]");
+  assert.ok(await p.isChecked('input[value="none"]'));
+  await p.click("#closeDialog");
+  await p.click("[data-cancel=offline]");
+  await p.waitForSelector("[data-auto=offline]:enabled");
   await p.click("#record");
-  await p.fill("#accounts", "@offline, @online");
+  await p.fill("#accounts", "@offline");
   await p.check('input[value="auto"]');
   await p.click("form button[type=submit]");
-  await p.waitForSelector("[data-cancel=online]");
+  await p.waitForSelector("[data-cancel=offline]");
+  await p.click("#record");
+  await p.fill("#accounts", "@online");
+  await p.check('input[value="auto"]');
+  await p.click("form button[type=submit]");
+  await p.waitForSelector("#favoriteGrid [data-cancel=online]");
+  assert.equal(await p.innerText("#favoriteCount"), "4");
+  assert.equal(await p.locator("#unsavedChannels").count(), 0);
+  const online = p.locator("#favoriteGrid article:has([data-cancel=online])");
+  assert.match(await online.innerText(), /Tự động/);
   const listingNow = async () => (await fetch(url + "/sessions")).json();
+  await online.getByText("Đang ghi", { exact: true }).waitFor();
+  const firstPin = p.locator("#favoriteGrid [data-pin]").first();
+  await online.locator("[data-pin]").click();
+  assert.equal(await firstPin.getAttribute("data-pin"), "online");
+  assert.equal(await firstPin.getAttribute("aria-pressed"), "true");
+  await p.reload();
+  await p.waitForSelector('#favoriteGrid [data-pin=online][aria-pressed="true"]');
+  assert.equal(await firstPin.getAttribute("data-pin"), "online");
+  assert.equal(await p.locator("#favoriteGrid article").count(), 4);
+  await firstPin.click();
+  assert.equal(await firstPin.getAttribute("data-pin"), "offline");
+  assert.equal(await online.locator("[data-pin]").getAttribute("aria-pressed"), "false");
+  const activeId = (await listingNow()).active.find((id) => id.startsWith("online-"));
+  await p.click("#manageChannels");
+  await p.click("#channelLists [data-pin=online]");
+  await p.click("[data-save=online]");
+  assert.equal(await p.innerText("#favoriteCount"), "4");
+  assert.equal(await firstPin.getAttribute("data-pin"), "online");
+  await p.click("#closeDialog");
+  await p.click("#favoriteGrid [data-configure=online]");
+  await p.selectOption("#quality", "sd");
+  await p.fill("#interval", "15");
+  await p.check("#limitTime");
+  await p.fill("#endAt", "2099-01-01T11:00");
+  await p.click("#recordForm button[type=submit]");
+  await p.locator("#favoriteGrid").getByText("Video SD · Ảnh mỗi 15 giây").waitFor();
+  await p.locator(".channel").filter({ hasText: "@online" }).locator(".deadline").waitFor();
+  const edited = await listingNow();
+  assert.ok(edited.active.includes(activeId));
+  assert.equal(edited.deadlines[activeId], new Date("2099-01-01T11:00").getTime());
+  await p.click("[data-configure=online]");
+  assert.equal(await p.inputValue("#interval"), "15");
+  assert.equal(await p.inputValue("#quality"), "sd");
+  assert.equal(await p.inputValue("#endAt"), "2099-01-01T11:00");
+  await p.click("#closeDialog");
   const post = (path) =>
     fetch(url + path, { method: "POST", headers: { "X-Recorder": "1" } });
   const start = Date.now() + 2300;
@@ -246,6 +331,17 @@ try {
     after.sessions.find((s) => s.id.startsWith("timed-")).status,
     "saved",
   );
+  await p.click("[data-configure=quick]");
+  assert.equal(await p.inputValue("#accounts"), "@quick");
+  await p.click("#closeDialog");
+  const quick = p.locator('#favoriteGrid [data-key="quick"]');
+  const beforeStart = await quick.elementHandle();
+  await quick.locator("[data-start=quick]").click();
+  await quick.locator(".live").waitFor();
+  assert.equal(await beforeStart.evaluate((card) => card.isConnected), true);
+  assert.equal(await quick.count(), 1);
+  assert.equal(await quick.locator(".end").count(), 1);
+  assert.ok((await listingNow()).active.some((id) => id.startsWith("quick-")));
   recorder.kill("SIGINT");
   await once(recorder, "close");
   const stopped = await listingNow();
@@ -264,6 +360,7 @@ try {
   const restored = await listingNow();
   assert.equal(restored.recorderOnline, true);
   assert.equal(restored.plans.length, 2);
+  assert.equal(restored.plans.find((plan) => plan.name === "online").quality, "sd");
   console.log("Multi-session, restart, scheduling and deletion checks passed");
 } finally {
   await browser?.close();

@@ -209,6 +209,25 @@ async function runManager() {
       remove(data.toLowerCase());
       return {};
     }
+    if (command === "updateAuto") {
+      const key = data.name.toLowerCase();
+      const plan = plans.get(key);
+      if (plan?.config.mode !== "auto" || data.mode !== "auto")
+        return { error: "Kênh không còn bật tự ghi" };
+      const previous = plan.config;
+      const { quality, interval, end } = data;
+      plan.config = { ...previous, quality, interval, end };
+      try {
+        save();
+      } catch {
+        plan.config = previous;
+        throw Error("Không lưu được cấu hình tự ghi");
+      }
+      // The running encoder keeps its format. Its stop deadline can change.
+      const job = jobs.get(key);
+      if (job) job.end = end;
+      return {};
+    }
     if (command !== "start") throw Error("Lệnh không hợp lệ");
     const key = data.name.toLowerCase();
     if (jobs.has(key) || plans.has(key))

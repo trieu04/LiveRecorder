@@ -293,7 +293,7 @@ const server = createServer(async (req, res) => {
           preparing.delete(id);
         }
       }
-      if (["/start", "/stop", "/cancel"].includes(path) && !snapshot.online)
+      if (["/start", "/stop", "/cancel", "/updateAuto"].includes(path) && !snapshot.online)
         return send({ error: offlineMessage }, 503);
       if (path === "/stop" || path === "/cancel") {
         const result = await requestManager(
@@ -307,10 +307,11 @@ const server = createServer(async (req, res) => {
         ?.match(
           /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?(\w[\w.]{0,63})(?:\/live\/?(?:\?.*)?)?$/,
         )?.[1];
-      if (path !== "/start" || !name)
+      const editing = path === "/updateAuto";
+      if ((!editing && path !== "/start") || !name)
         return send({ error: "Tên tài khoản không hợp lệ" }, 400);
       if (
-        [...jobs.values()].some(
+        !editing && [...jobs.values()].some(
           (j) => j.name.toLowerCase() === name.toLowerCase(),
         )
       )
@@ -326,6 +327,12 @@ const server = createServer(async (req, res) => {
       }
       try {
         const timing = schedule(url.searchParams);
+        if (editing) {
+          const result = await requestManager("updateAuto", {
+            name, quality, interval, ...timing,
+          });
+          return send(result, result.error ? 409 : 200);
+        }
         const { disk, options } = storage();
         const folder = options.find((o) => o.name === disk)?.folder;
         recordingRoot(disk, folder);

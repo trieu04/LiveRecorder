@@ -48,10 +48,13 @@
           <button class="segmentConfig border"></button>
         </section>
         <div id="overview"></div>
-        <div id="plans" hidden></div>
-        <div id="recordingNow" hidden>
-          <h2>Đang ghi <em id="running"></em></h2>
-          <div id="channels"></div>
+        <div id="bookmarks">
+          <section>
+            <h2>Kênh <em id="favoriteCount"></em></h2>
+            <button id="manageChannels" aria-haspopup="dialog"><i data-lucide="bookmark-plus"></i>Quản lý kênh</button>
+          </section>
+          <div id="favoriteGrid"></div>
+          <small id="noChannels" hidden>Chọn “Quản lý kênh” để thêm kênh và ghi nhanh từ đây.</small>
         </div>
         <section class="history">
           <h2>Đã ghi <em id="saved"></em></h2>
@@ -327,29 +330,38 @@
       <small id="room"></small>
     </div>
   </main>
+  <template id="channelTemplate">
+    <div id="channelManager" class="recordFields">
+      <form id="channelForm">
+        <label for="newChannels">Thêm kênh TikTok</label>
+        <textarea id="newChannels" rows="2" required autofocus autocapitalize="off"
+          spellcheck="false" aria-describedby="channelHelp"
+          placeholder="@tenkenh&#10;https://www.tiktok.com/@abc/live"></textarea>
+        <small id="channelHelp">Nhập mỗi tên kênh hoặc URL LIVE trên một dòng.</small>
+        <button type="submit" class="primary" id="saveChannels">
+          <i data-lucide="bookmark-plus"></i>Lưu kênh
+        </button>
+      </form>
+      <p id="channelMessage" role="status"></p>
+      <small>Danh sách được lưu trên trình duyệt này. Bỏ lưu vẫn giữ lịch ghi và bản ghi.</small>
+      <div id="channelLists"></div>
+    </div>
+  </template>
   <template id="recordTemplate">
     <form id="recordForm">
       <div class="recordFields">
-        <section>
-          <label for="accounts">Kênh TikTok</label
-          ><span id="channelCount" aria-live="polite">0 kênh</span>
-        </section>
-        <div id="quickChannels"></div>
-        <textarea
+        <label for="accounts">Kênh TikTok</label>
+        <input
           id="accounts"
+          type="text"
           required
-          rows="2"
+          autofocus
           autocapitalize="off"
+          autocomplete="off"
           spellcheck="false"
-          aria-describedby="accountHelp"
-          placeholder="@tenkenh&#10;https://tiktok.com/@abc/live"
-        ></textarea>
-        <section class="accountTools">
-          <small id="accountHelp">Mỗi dòng một tên kênh hoặc URL LIVE.</small>
-          <button type="button" id="saveChannels">
-            <i data-lucide="bookmark-plus"></i>Lưu kênh
-          </button>
-        </section>
+          placeholder="@tenkenh hoặc URL LIVE"
+        />
+        <div id="quickChannels"></div>
         <fieldset>
           <legend>Thời gian ghi</legend>
           <div class="recordModes">

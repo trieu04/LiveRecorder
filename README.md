@@ -61,9 +61,17 @@ Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cù
 | `sd` | Ưu tiên luồng SD1 |
 | `low` | Ưu tiên mức thấp nhất (SD2) |
 | `audio` | Chỉ lưu âm thanh gốc vào audio.m4a, tải trong **Tệp gốc** |
-| `none` | Chỉ lưu dữ liệu, bỏ qua tải luồng và FFmpeg |
+| `none` | Lưu tương tác và thống kê, không ghi video hay âm thanh |
 
-Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt chụp ảnh và phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
+Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt chụp ảnh định kỳ và phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
+
+Khi kết nối, ứng dụng lưu tên hiển thị và avatar chủ kênh nếu TikTok cung cấp. Bạn có thể tìm phiên theo tên hiển thị, @username hoặc ID phòng. Web và bộ ghi dùng chung bộ nhớ đệm tên và avatar theo @username trong `.recorder/accounts/` trên máy, kể cả khi lưu bản ghi trên ổ ngoài. Dữ liệu được dùng lại trong 7 ngày sau khi tải, kể cả khi khởi động lại ứng dụng. Khi kết nối LIVE, bộ ghi cập nhật tên từ thông tin phòng mà không cần gọi thêm TikTok và sao chép avatar vào phiên ghi. Mỗi phiên giữ ảnh bìa riêng.
+
+Khi cần hiển thị kênh đã lưu, ghim hoặc có lịch ghi, web tra cứu TikTok nếu bộ nhớ đệm thiếu hoặc hết hạn. Nếu tra cứu thất bại, web giữ dữ liệu cũ và chờ ít nhất 15 phút trước khi thử lại. Nếu chưa có tên, ứng dụng hiện @username. Thời hạn 7 ngày là mốc làm mới, dữ liệu cũ không tự xóa khi hết hạn.
+
+Trong **Thư viện → Quản lý kênh**, nhập một hoặc nhiều @username hoặc URL LIVE rồi chọn **Lưu kênh**. Bạn cũng có thể chọn **Lưu** cạnh một kênh gần đây hoặc đang có lịch. Chọn **Bỏ lưu** để gỡ kênh khỏi danh sách đã lưu trên trình duyệt. Thao tác này giữ nguyên lịch và bản ghi. Mục **Kênh** hiển thị chung các kênh đã lưu, đang có lịch, đang ghi hoặc được ghim. Bấm biểu tượng ghim trên thẻ hoặc trong **Quản lý kênh** để đưa kênh lên đầu danh sách. Bấm lại để bỏ ghim. Trạng thái ghim được lưu riêng trên trình duyệt, giữ nguyên khi tải lại trang và không thay đổi lịch ghi.
+
+Với **Âm thanh** và **Chỉ dữ liệu**, FFmpeg mở nhanh luồng video chất lượng thấp để lấy một khung hình làm ảnh bìa. Nếu không lấy được khung hình, ứng dụng thử dùng ảnh bìa của phòng. Thao tác này dùng thêm một ít băng thông và không lưu video. Biểu tượng tai nghe hoặc tài liệu vẫn hiển thị trên thẻ phiên. Phiên cũ không có video không thể chụp lại hình sau khi live kết thúc.
 
 ## Phát và chụp ảnh
 
@@ -82,14 +90,14 @@ Trong **Ghi phiên mới**, chọn một trong ba chế độ. Các mốc giờ 
 - **Hẹn giờ** bắt đầu kiểm tra từ ngày giờ đã chọn. Nếu kênh chưa LIVE, bộ ghi chờ phiên LIVE đầu tiên. Lịch dùng một lần.
 - **Tự động** kiểm tra ngay và tiếp tục theo dõi sau khi mỗi phiên kết thúc. **Tắt tự ghi** giữ phiên hiện tại và ngừng theo dõi các phiên sau. **Dừng** kết thúc cả phiên đang ghi và chế độ tự ghi.
 
-Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem **Lịch ghi** trong Thư viện để kiểm tra hoặc hủy. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
+Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem thẻ kênh trong **Thư viện** để kiểm tra hoặc hủy lịch. Với kênh tự ghi, chọn **Cấu hình** để chỉnh nội dung ghi, chất lượng, chu kỳ chụp và giờ dừng. Giờ dừng áp dụng ngay cho phiên đang ghi. Các thay đổi còn lại áp dụng từ phiên kế tiếp. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
 
 Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ phần đầu hoặc phiên rất ngắn. Giữ máy thức, kết nối mạng và ổ lưu. Khi tắt máy, phiên đang ghi sẽ gián đoạn. Chạy lại `pnpm run recorder` để khôi phục lịch còn hiệu lực từ `.recorder/plans.json`.
 
 ## Quản lý nhiều phiên trên web
 
-- Trong **Ghi phiên mới**, bấm chọn một hoặc nhiều kênh từ **Đã lưu** hoặc **Gần đây**. Bấm lại để bỏ chọn. Có thể nhập mỗi kênh trên một dòng rồi bấm **Lưu kênh** để giữ trong trình duyệt này. Dấu × bỏ lưu kênh và giữ nguyên lịch sử. Danh sách ưu tiên phiên gần nhất và bỏ các kênh trùng. Các phiên bắt đầu cùng lúc dùng chung khoảng chụp đã chọn. Để đặt khoảng chụp khác nhau, mở thêm lượt ghi. Máy chủ từ chối ghi trùng kênh đang chạy.
-- Mỗi thẻ hiển thị ảnh định kỳ mới nhất nếu có, thời lượng phiên, người xem, tim và dung lượng MKV. Chọn thẻ để xem chi tiết. **Dừng** chỉ kết thúc kênh đã chọn.
+- Trong **Ghi phiên mới**, nhập một tên kênh hoặc URL LIVE, hoặc chọn một kênh trong danh sách, với các kênh đã ghim ở đầu. Chọn kênh khác để thay thế kênh đang chọn. Để ghi thêm kênh cùng lúc, mở **Ghi phiên mới** lần nữa hoặc bấm **Ghi ngay** trên thẻ kênh đã lưu.
+- Khi bắt đầu ghi, thẻ kênh cập nhật tại chỗ với ảnh xem trước, thời lượng, số người xem và lượt thích. Bấm ảnh để mở phiên. Sau khi ghi, thẻ kênh hiển thị phiên gần nhất. Mục **Đã ghi** giữ từng phiên để xem lại, chọn hoặc xóa. **Dừng** chỉ kết thúc kênh đã chọn.
 - Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng video dựa trên bản phát HLS khi có.
 - Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh.
 - Chạy `node tests/e2e/check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node tests/e2e/check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
@@ -120,7 +128,7 @@ Danh sách tương tác và hồ sơ tải ảnh đại diện từ URL HTTPS do
 
 Dữ liệu tùy từng thông điệp. Giá trị mặc định của giao thức có thể là 0, false hoặc chuỗi trống. Vai trò hiển thị là vai trò từng quan sát được trong phiên. Không ghép chỉ theo biệt danh. Số sự kiện quà không đồng nghĩa số món quà vì combo có thể có nhiều cập nhật. Mã định danh lớn lưu dưới dạng chuỗi. Trường sourceAt lấy từ thời điểm tạo tin phía TikTok khi có, còn at là thời điểm nhận. Hai mốc có thể khác nhau nếu máy chủ gửi lại tin cũ.
 
-Không truy vấn trang cá nhân ngoài luồng. Các URL ảnh có thể hết hạn. Tệp chi tiết có thể lớn và chứa thông tin nhận diện, chỉ chia sẻ sau khi kiểm tra nội dung. Dữ liệu cá nhân bị thiếu trong phiên cũ không thể suy ra từ biệt danh.
+Ứng dụng không truy vấn thêm hồ sơ người xem. Các URL ảnh có thể hết hạn. Tệp chi tiết có thể lớn và chứa thông tin nhận diện, chỉ chia sẻ sau khi kiểm tra nội dung. Dữ liệu cá nhân bị thiếu trong phiên cũ không thể suy ra từ biệt danh.
 
 ## Tìm nhạc bằng ShazamKit
 

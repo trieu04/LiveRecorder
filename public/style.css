@@ -623,23 +623,6 @@ h1 {
   gap: 10px;
   align-items: center;
 }
-#channels {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 16px;
-  margin: 18px 0 36px;
-}
-#channels:has(.channel) {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
-}
-.channel {
-  padding: 12px;
-  overflow: hidden;
-}
-.channel section {
-  padding: 7px 4px 0;
-  overflow-wrap: anywhere;
-}
 .screen,
 .preview {
   width: 100%;
@@ -667,11 +650,12 @@ h1 {
   left: 10px;
 }
 .screen time {
-  left: auto;
-  right: 10px;
-  background: #151428ce;
+  inset: auto 9px 9px auto;
+  background: #151428de;
   color: white;
-  padding: 5px 9px;
+  padding: 4px 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   border-radius: 6px;
 }
 .live,
@@ -697,15 +681,6 @@ h1 {
   background: #eff0f6;
   color: #62677b;
 }
-.end {
-  padding: 0 12px;
-  border-radius: 8px;
-  min-height: 34px;
-  flex: none;
-  font-size: 13px;
-}
-.end svg,
-.facts svg,
 .entry svg {
   width: 16px;
 }
@@ -715,14 +690,6 @@ h1 {
   display: flex;
   align-items: center;
   gap: 9px;
-}
-.facts {
-  padding: 8px 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.facts small {
-  margin-left: auto;
 }
 .history {
   flex-wrap: wrap;
@@ -739,16 +706,6 @@ h1 {
 }
 .filters input {
   max-width: 160px;
-}
-.replay {
-  color: var(--p);
-  border-radius: 9px;
-  justify-self: end;
-  padding: 0 12px;
-  background: #f1efff;
-}
-.replay:hover {
-  background: #e5e1ff;
 }
 #sample {
   margin: 15px auto 0;
@@ -776,8 +733,7 @@ button:disabled {
 #stopOne {
   margin-left: auto;
 }
-.bulk,
-.actions {
+.bulk {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -814,13 +770,6 @@ button:disabled {
   color: var(--muted);
   background: #e7e9f0;
   cursor: default;
-}
-.actions {
-  gap: 6px;
-  justify-self: end;
-}
-.actions .replay {
-  white-space: nowrap;
 }
 #volume,
 #applyStorage {
@@ -1071,10 +1020,6 @@ aside h2 {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-#history {
-  display: grid;
-  gap: 12px;
-}
 .history {
   margin: 0;
 }
@@ -1091,95 +1036,6 @@ aside h2 {
 .filters input {
   max-width: 200px;
 }
-.session {
-  display: grid;
-  align-items: center;
-  grid-template-columns: minmax(136px, 19%) 1fr auto;
-  gap: 22px;
-  padding: 15px;
-  border-radius: 16px;
-  transition: border-color 0.16s;
-}
-.session:hover {
-  border-color: #afa4e6;
-}
-.session:has(input:checked) {
-  border-color: var(--p);
-  background: #f9f8ff;
-}
-.cover {
-  position: relative;
-}
-.cover button,
-.cover .preview {
-  width: 100%;
-  height: 119px;
-}
-.cover time {
-  position: absolute;
-  right: 7px;
-  bottom: 7px;
-  font: 12px monospace;
-  color: white;
-  padding: 4px 7px;
-  border-radius: 5px;
-  background: #0e1026d9;
-}
-.cover input {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  width: 18px;
-  height: 18px;
-  accent-color: var(--p);
-  cursor: pointer;
-  margin: 0;
-}
-.headline,
-.numbers,
-.numbers span,
-.joined {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-.headline button {
-  font-size: 17px;
-  font-weight: 650;
-  min-height: 28px;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.joined {
-  background: #eeeaff;
-  color: #5236be;
-  gap: 5px;
-}
-.joined svg.lucide {
-  width: 14px;
-  height: 14px;
-}
-.summary {
-  min-width: 0;
-}
-.summary small {
-  font-size: 12px;
-  display: block;
-  margin: 5px 0 14px;
-  overflow-wrap: anywhere;
-}
-.numbers {
-  color: #4f5973;
-  font-size: 12px;
-}
-.numbers svg.lucide {
-  width: 15px;
-  height: 15px;
-}
-.numbers span {
-  margin-left: 10px;
-}
 .ribbon {
   display: flex;
   height: 5px;
@@ -1193,17 +1049,6 @@ aside h2 {
 }
 .ribbon i:nth-child(even) {
   background: #53c1b2;
-}
-.actions {
-  align-self: center;
-}
-.actions .trash {
-  background: transparent;
-  color: var(--muted);
-}
-.actions .trash:hover {
-  color: #b82749;
-  background: #fff0f2;
 }
 .empty {
   padding: 54px 10px;
@@ -1381,12 +1226,6 @@ aside h2 {
     grid-template-columns: 190px minmax(0, 1fr);
     gap: 18px;
   }
-  .session {
-    gap: 14px;
-  }
-  .actions {
-    flex-direction: column;
-  }
   .desk {
     grid-template-columns: 224px minmax(0, 1fr) 299px;
   }
@@ -1476,19 +1315,6 @@ aside h2 {
   #overview div:nth-child(3) {
     border: 0;
   }
-  .session {
-    grid-template-columns: 112px minmax(0, 1fr);
-    padding: 12px;
-    gap: 12px;
-  }
-  .actions {
-    grid-column: span 2;
-    flex-direction: row;
-    width: 100%;
-  }
-  .replay {
-    flex: 1;
-  }
   .filters {
     width: 100%;
   }
@@ -1521,27 +1347,6 @@ aside h2 {
   }
   .filters select {
     flex: 1;
-  }
-  .session {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-  .headline button {
-    font-size: 14px;
-    width: 100%;
-    justify-content: start;
-  }
-  .headline em,
-  .summary small {
-    font-size: 11px;
-  }
-  .numbers span {
-    margin: 0;
-  }
-  .numbers {
-    font-size: 11px;
-  }
-  .cover time {
-    right: 3px;
   }
   #record {
     font-size: 12px;
@@ -2611,7 +2416,7 @@ button:focus-visible {
 }
 
 /* New recording dialog */
-dialog:has(#recordForm) {
+dialog:has(#recordForm, #channelManager) {
   width: min(540px, 95vw);
   max-height: 94dvh;
   padding: 0;
@@ -2619,21 +2424,21 @@ dialog:has(#recordForm) {
   overscroll-behavior: contain;
   scroll-padding-bottom: 86px;
 }
-dialog:has(#recordForm)::backdrop {
+dialog:has(#recordForm, #channelManager)::backdrop {
   background: #15183370;
   backdrop-filter: blur(4px);
 }
-dialog:has(#recordForm) > section {
+dialog:has(#recordForm, #channelManager) > section {
   padding: 18px 24px;
   border-bottom: 1px solid var(--line);
 }
-dialog:has(#recordForm) #heading {
+dialog:has(#recordForm, #channelManager) #heading {
   display: flex;
   gap: 12px;
   align-items: center;
   font-size: 20px;
 }
-dialog:has(#recordForm) #heading svg {
+dialog:has(#recordForm, #channelManager) #heading svg {
   width: 42px;
   height: 42px;
   padding: 9px;
@@ -2641,19 +2446,20 @@ dialog:has(#recordForm) #heading svg {
   background: #f0ecff;
   border-radius: 13px;
 }
-dialog:has(#recordForm) #closeDialog {
+dialog:has(#recordForm, #channelManager) #closeDialog {
   width: 44px;
   min-height: 44px;
   border-radius: 10px;
   color: #666d83;
 }
-dialog:has(#recordForm) #closeDialog:hover {
+dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   background: #f5f4fa;
   color: var(--p);
 }
 .recordFields {
   padding: 20px 24px;
 }
+#channelForm label,
 #recordForm label,
 #recordForm legend {
   margin: 0;
@@ -2665,6 +2471,7 @@ dialog:has(#recordForm) #closeDialog:hover {
   font-weight: 600;
   font-size: 14px;
 }
+#channelManager small,
 #recordForm small {
   display: block;
   color: #626a81;
@@ -2672,15 +2479,12 @@ dialog:has(#recordForm) #closeDialog:hover {
   line-height: 1.55;
   margin-top: 6px;
 }
-#channelCount {
-  font-size: 12px;
-  font-weight: 600;
-  color: #5936c8;
-  background: #f2efff;
-  border-radius: 20px;
-  padding: 4px 10px;
+#accounts {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: text;
 }
-#recordForm :is(textarea, select, input[type="number"]) {
+:is(#recordForm, #channelManager) :is(textarea, input[type="text"], select, input[type="number"]) {
   display: block;
   background-color: white;
   font: inherit;
@@ -2691,7 +2495,7 @@ dialog:has(#recordForm) #closeDialog:hover {
   border-color: #d8dbe8;
   line-height: 1.55;
 }
-#recordForm textarea::placeholder {
+#accounts::placeholder {
   color: #858ba0;
 }
 #recordForm :is(select, input[type="number"]) {
@@ -2701,7 +2505,7 @@ dialog:has(#recordForm) #closeDialog:hover {
 #recordForm select {
   padding-right: 32px;
 }
-#recordForm :is(textarea, select, input[type="number"]):focus {
+:is(#recordForm, #channelManager) :is(textarea, input[type="text"], select, input[type="number"]):focus {
   outline: none;
   border-color: var(--p);
   box-shadow: 0 0 0 3px #6945ed19;
@@ -2739,8 +2543,7 @@ dialog:has(#recordForm) #closeDialog:hover {
   border-color: var(--p);
   background: #f2efff;
 }
-.channelChoices button,
-#saveChannels {
+.channelChoices button {
   width: auto;
   min-width: 0;
   min-height: 34px;
@@ -2751,25 +2554,50 @@ dialog:has(#recordForm) #closeDialog:hover {
 .channelChoices [aria-pressed="true"]::before {
   content: "✓";
 }
-.channelChoices [data-forget] {
-  font-size: 18px;
-  flex: none;
-  padding-left: 4px;
+#channelForm {
+  margin-bottom: 12px;
 }
 #saveChannels {
-  padding: 0;
-  flex: none;
-  color: var(--p);
-  gap: 5px;
+  margin-top: 12px;
 }
-#saveChannels svg,
-#plans svg {
-  width: 17px;
-  flex: none;
-  color: var(--p);
+#channelMessage {
+  color: #087553;
+  font-size: 13px;
 }
-#recordForm #accountHelp {
-  margin: 0;
+#channelMessage.error {
+  color: #ad2140;
+}
+#channelMessage:empty {
+  display: none;
+}
+#channelLists h3 {
+  margin: 20px 0 6px;
+}
+#channelLists section {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+#channelLists section > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#channelLists .border {
+  flex: none;
+  min-height: 38px;
+  color: var(--p);
+  font-size: 13px;
+}
+#channelLists [data-forget] {
+  color: #9f2b44;
+}
+#recordForm.editAuto label[for="accounts"],
+#recordForm.editAuto #accounts,
+#recordForm.editAuto fieldset:first-of-type .recordModes {
+  display: none;
+}
+#recordForm.editAuto #timingHint {
+  margin: 8px 0 12px;
 }
 #recordForm .timingFields label {
   flex: 1 1 186px;
@@ -2799,28 +2627,13 @@ dialog:has(#recordForm) #closeDialog:hover {
   margin: 0;
   font-size: 14px;
 }
-#plans article {
-  display: flex;
-  align-items: center;
-  padding: 12px 14px;
-  border-radius: 12px;
-  margin-bottom: 8px;
-  gap: 10px;
-  font-size: 14px;
-  overflow-wrap: anywhere;
+.deadline:empty {
+  display: none;
 }
-#plans button {
-  margin-left: auto;
-  flex: none;
-  font-size: 13px;
-}
-#plans small,
 .deadline {
   display: block;
   color: var(--muted);
   margin-top: 4px;
-}
-.deadline {
   padding: 0 12px 10px;
 }
 #recordForm fieldset {
@@ -2946,7 +2759,7 @@ dialog:has(#recordForm) #closeDialog:hover {
   width: 18px;
 }
 @media (max-width: 520px) {
-  dialog:has(#recordForm) > section,
+  dialog:has(#recordForm, #channelManager) > section,
   .recordFields,
   #recordForm footer {
     padding: 14px 16px;
@@ -2957,7 +2770,7 @@ dialog:has(#recordForm) #closeDialog:hover {
     min-height: 62px;
     font-size: 12px;
   }
-  #recordForm :is(textarea, input[type="number"]) {
+  :is(#recordForm, #channelManager) :is(textarea, input[type="text"], input[type="number"]) {
     font-size: 16px;
   }
   #recordForm #quality {
@@ -2985,16 +2798,352 @@ dialog:has(#recordForm) #closeDialog:hover {
   }
 }
 @media (max-width: 380px) {
-  dialog:has(#recordForm) #heading {
+  dialog:has(#recordForm, #channelManager) #heading {
     font-size: 16px;
     gap: 8px;
   }
-  dialog:has(#recordForm) #heading svg {
+  dialog:has(#recordForm, #channelManager) #heading svg {
     width: 34px;
     height: 34px;
     padding: 6px;
   }
-  #recordForm textarea::placeholder {
+  #accounts::placeholder {
     font-size: 13px;
   }
+}
+
+#bookmarks {
+  margin: -8px 0 28px;
+}
+#bookmarks section {
+  flex-wrap: wrap;
+}
+#manageChannels {
+  margin-left: auto;
+  color: #5135c5;
+  font-size: 13px;
+  min-height: 44px;
+}
+#favoriteGrid,
+#history {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 292px), 1fr));
+  gap: 16px;
+  margin-top: 6px;
+}
+#history .empty,
+#noChannels {
+  grid-column: 1 / -1;
+}
+#noChannels {
+  display: block;
+  padding: 16px;
+  border: 1px dashed #c7c9db;
+  border-radius: 12px;
+}
+.mediaCard {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+  border: 1px solid #e1e3ee;
+  box-shadow: 0 3px 9px #23204b06;
+}
+.mediaCard:focus-within,
+.mediaCard:hover {
+  border-color: #bcb3ec;
+}
+.mediaCard:has(.pick input:checked) {
+  border-color: var(--p);
+  background: #f9f8ff;
+}
+.cardHeader,
+.identity,
+.cardLine,
+.cardActions {
+  display: flex;
+  align-items: center;
+}
+.cardHeader {
+  gap: 2px;
+}
+.identity {
+  flex: 1;
+  min-width: 0;
+  gap: 9px;
+  justify-content: flex-start;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: left;
+}
+.identity .owner {
+  width: 40px;
+  height: 40px;
+  font-size: 17px;
+}
+.cardName,
+.cardName bdi,
+.cardName small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.45;
+}
+.cardName small {
+  margin-top: 2px;
+}
+.cardHeader svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.cardHeader .settings,
+.cardHeader .pinChannel,
+.cardHeader .pick {
+  margin: 0;
+  padding: 0;
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  justify-content: center;
+  border: none;
+  border-radius: 9px;
+  color: #626b84;
+  cursor: pointer;
+}
+.pick input {
+  cursor: pointer;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--p);
+}
+.cardHeader .settings:hover,
+.cardHeader .pick:hover {
+  color: var(--p);
+  background: #f1efff;
+}
+.mediaCard .screen {
+  display: block;
+  flex: none;
+  padding: 0;
+  border-radius: 12px;
+  isolation: isolate;
+}
+.mediaCard .preview {
+  aspect-ratio: 2.15;
+  border-radius: 0;
+  background: #e5e5f7;
+  color: #6352b3;
+}
+.mediaCard .preview:not(:has(img)) {
+  background:
+    repeating-radial-gradient(circle at center, transparent 0 17px, #ffffff70 18px 19px, transparent 20px 29px),
+    linear-gradient(118deg, #e6e3ff, #efecff 50%, #d7e5ff);
+}
+.preview:not(:has(img)) svg.lucide {
+  width: 36px;
+  height: 36px;
+  stroke-width: 1.6;
+}
+.screen em {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: 0 1px 4px #29285012;
+  font-weight: 600;
+}
+.screen em svg {
+  width: 15px;
+  height: 15px;
+}
+.screen .idle,
+.screen .recent,
+.screen .scheduled {
+  background: #ffffffed;
+  color: #404664;
+}
+.screen .scheduled {
+  color: #5232c2;
+}
+.screen .live::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: white;
+}
+.cardDetails {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-height: 46px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #535c75;
+}
+.cardDetails small {
+  font-size: 12px;
+  color: inherit;
+}
+.cardDetails [role="alert"] {
+  color: #ad2140;
+}
+.cardDetails .ribbon {
+  margin-top: 2px;
+}
+.cardLine, .facts {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.cardLine:first-child,
+.channel .facts {
+  color: #30364f;
+  font-weight: 500;
+}
+.cardDetails svg.lucide {
+  width: 16px;
+  height: 16px;
+  color: #717895;
+}
+.cardDetails .deadline {
+  padding: 0;
+  margin: 0;
+}
+.facts small {
+  margin-left: auto;
+}
+.cardActions {
+  margin-top: auto;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cardActions button {
+  flex: 1;
+  min-height: 38px;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+  padding: 0 3px;
+  border-radius: 8px;
+  color: #414966;
+  background: #f3f4f9;
+}
+.cardActions svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.cardActions button:enabled:hover {
+  background: #e8e5fb;
+  color: #5133bc;
+}
+.cardActions :is([data-start], [data-open]) {
+  background: #6541df;
+  color: white;
+}
+.cardActions :is([data-start], [data-open]):enabled:hover {
+  background: #5030bc;
+  color: white;
+}
+.cardActions .trash {
+  flex: 0 0 38px;
+}
+.cardActions .end,
+.cardActions .trash:hover {
+  background: #ffedf1;
+  color: #b32947;
+}
+.cardActions .end:enabled:hover {
+  background: #fddee5;
+  color: #a41f3d;
+}
+.cardActions button[data-cancel] {
+  color: #9b2945;
+}
+@container (max-width: 266px) {
+  .cardActions:has([data-auto]) button {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 46px;
+  }
+}
+.pinChannel {
+  flex: none;
+  width: 36px;
+  min-height: 38px;
+  border-radius: 10px;
+  color: #70768b;
+}
+.pinChannel:hover,
+button.pinChannel[aria-pressed="true"] {
+  color: #5631c7;
+  background: #eee9ff;
+}
+.pinChannel[aria-pressed="true"] svg,
+.channelChoices .lucide-pin {
+  fill: #d2c3ff;
+  color: #5631c7;
+  transform: rotate(30deg);
+}
+#favoriteGrid article:has(.pinChannel[aria-pressed="true"]) {
+  border-color: #bcaaff;
+  box-shadow: inset 0 3px #8665ed;
+}
+.owner {
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ede9ff;
+  color: #5135c5;
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.owner img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.preview .mediaType {
+  display: grid;
+  place-items: center;
+}
+.preview:has(img) .mediaType {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: #0e1026d9;
+  color: white;
+}
+.preview:has(img) .mediaType svg {
+  width: 17px;
+  height: 17px;
+}
+
+.ownerLabel {
+  display: block;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.ownerLabel small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--muted);
 }

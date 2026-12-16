@@ -10,6 +10,8 @@ try {
   const sessions = ["none", "audio"].map((quality) => ({
     id: quality + "-2026-12-12T00-00-00Z-abcdef",
     quality,
+    avatar: "/media/" + quality + "/avatar.jpg",
+    thumb: "thumbnail.jpg",
     ms: 1200000,
     size: quality === "none" ? 0 : 1200,
     started: Date.now(),
@@ -42,12 +44,23 @@ try {
       },
     }),
   );
+  await page.route("**/media/**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="green"/></svg>',
+    }),
+  );
   await page.goto("http://127.0.0.1:7450");
   for (const { id, quality } of sessions) {
     await page.setViewportSize({
       width: quality === "audio" ? 390 : 1280,
       height: 850,
     });
+    const card = page.locator(".session").filter({ hasText: "@" + quality });
+    await card.locator(".owner img").waitFor();
+    await card.locator(".preview img").evaluate((img) => img.decode());
+    const symbol = quality === "audio" ? "headphones" : "file-text";
+    await card.locator(".mediaType .lucide-" + symbol).waitFor();
     await page.click('.replay[data-open="' + id + '"]');
     await page.waitForSelector("#timeline.journal");
     assert.equal(

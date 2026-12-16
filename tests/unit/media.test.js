@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { prepare, parseInterval, parseQuality, selectSource } from "./media.js";
+import { prepare, parseInterval, parseQuality, selectSource } from "../../src/media.js";
 
 test("Giới hạn khoảng chụp", () => {
   assert.equal(parseInterval(), 30);
@@ -58,7 +58,7 @@ for (const interval of [2, 0])
       interval ? 6 : 0,
     );
   });
-import { firstFrameArgs } from "./media.js";
+import { firstFrameArgs } from "../../src/media.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";

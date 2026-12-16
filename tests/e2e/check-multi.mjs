@@ -1,28 +1,18 @@
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, symlink, writeFile, copyFile, rm } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile, cp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
 const root = await mkdtemp(join(tmpdir(), "lr-multi-"));
-for (const file of [
-  "manager.js",
-  "web.js",
-  "music.js",
-  "cuts.js",
-  "media.js",
-  "storage.js",
-  "package.json",
-  "analysis.js",
-  "participants.js",
-])
-  await copyFile(file, join(root, file));
+for (const file of ["src", "package.json"])
+  await cp(file, join(root, file), { recursive: true });
 for (const file of ["public", "node_modules"])
   await symlink(join(process.cwd(), file), join(root, file));
 await writeFile(
-  join(root, "record.js"),
+  join(root, "src/record.js"),
   `
 import {writeFileSync} from 'node:fs'
 import {journal,analyze} from './analysis.js'
@@ -40,20 +30,20 @@ setInterval(()=>{},5000)
 `,
 );
 await writeFile(
-  join(root, "probe.js"),
+  join(root, "src/probe.js"),
   `
   export async function isLive(name) { return name !== "offline"; }
 `,
 );
 const startServer = () =>
-  spawn(process.execPath, ["web.js"], {
+  spawn(process.execPath, ["src/web.js"], {
     cwd: root,
     env: { ...process.env, PORT: "17451" },
     stdio: ["ignore", "pipe", "inherit"],
   });
 let server = startServer();
 const startRecorder = () =>
-  spawn(process.execPath, ["manager.js"], {
+  spawn(process.execPath, ["src/manager.js"], {
     cwd: root,
     stdio: ["ignore", "pipe", "inherit"],
   });

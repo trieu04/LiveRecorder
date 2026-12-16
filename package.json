@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node record.js",
-    "recorder": "node manager.js",
+    "start": "node src/record.js",
+    "recorder": "node src/manager.js",
     "test": "node --test",
-    "web": "node web.js",
+    "web": "node src/web.js",
     "build:shazam": "sh native/build.sh"
   },
   "dependencies": {

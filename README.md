@@ -10,7 +10,7 @@ pnpm start @username
 Có thể thay @username bằng URL TikTok LIVE. Lệnh `pnpm start @username` ghi trực tiếp một kênh trong terminal hiện tại, độc lập với giao diện web. Nhấn Ctrl+C một lần để dừng và chờ báo cáo. Mỗi lần chạy tạo một thư mục riêng trong recordings. Chạy lại báo cáo từ nhật ký bằng lệnh sau, thay TEN_PHIEN bằng tên thư mục thực tế.
 
 ```sh
-node record.js --analyze recordings/TEN_PHIEN
+pnpm start --analyze recordings/TEN_PHIEN
 ```
 
 | Tệp | Nội dung |
@@ -27,6 +27,16 @@ observedLikes cộng số tim trong các sự kiện nhận được. lastTotalH
 
 Công cụ dùng tiktok-live-connector với dịch vụ ký mặc định bên ngoài. Nếu mất kết nối sự kiện, video vẫn ghi khi còn tín hiệu, số liệu chuyển sang trống và phiên trả mã lỗi khi kết thúc. Chưa tự kết nối lại. Nhật ký có tên tài khoản và nội dung bình luận, cần bảo quản riêng tư.
 
+## Cấu trúc thư mục
+
+- `src/` chứa mã Node.js cho CLI, bộ quản lý phiên ghi và máy chủ web.
+- `public/` chứa giao diện chạy trong trình duyệt.
+- `native/` chứa mã Swift và lệnh biên dịch ShazamKit.
+- `tests/unit/` chứa kiểm thử đơn vị. Chạy bằng `pnpm test`.
+- `tests/e2e/` chứa các kịch bản kiểm tra giao diện bằng Chrome.
+
+Chạy các lệnh từ thư mục gốc của dự án. Bản ghi mặc định nằm trong `recordings/`, lịch ghi trong `.recorder/` và cấu hình ổ lưu trong `storage.local.json`.
+
 ## Giao diện web
 
 Mở hai terminal trong thư mục dự án. Có thể chạy hai lệnh theo bất kỳ thứ tự nào.
@@ -38,7 +48,7 @@ Web vẫn cho xem Thư viện khi bộ ghi tắt và tự kết nối khi bộ g
 
 **Thư viện** cho phép chọn phiên cũ hoặc dữ liệu mẫu. Giao diện cập nhật mỗi 4 giây khi ghi qua web. Biểu đồ người xem và tổng tim lấy giá trị cuối mỗi khoảng, bình luận và sự kiện quà tính theo từng khoảng. Mốc thời gian trên biểu đồ, tương tác và ảnh dùng giờ Việt Nam (UTC+7). **Tệp gốc** cho phép tải từng tệp, gồm cả video MKV nếu có.
 
-Chạy `node check.mjs` khi máy chủ đang mở ở cổng mặc định để kiểm tra giao diện với Chrome trên macOS.
+Chạy `node tests/e2e/check.mjs` khi máy chủ đang mở ở cổng mặc định để kiểm tra giao diện với Chrome trên macOS.
 
 ## Chất lượng ghi
 
@@ -82,7 +92,7 @@ Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ ph
 - Mỗi thẻ hiển thị ảnh định kỳ mới nhất nếu có, thời lượng phiên, người xem, tim và dung lượng MKV. Chọn thẻ để xem chi tiết. **Dừng** chỉ kết thúc kênh đã chọn.
 - Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng video dựa trên bản phát HLS khi có.
 - Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh.
-- Chạy `node check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
+- Chạy `node tests/e2e/check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node tests/e2e/check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
 
 ## Ổ lưu trữ và xóa phiên
 

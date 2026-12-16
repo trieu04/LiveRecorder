@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { journal, analyze } from "./analysis.js";
+import { journal, analyze } from "../../src/analysis.js";
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "lr-interactions-"));

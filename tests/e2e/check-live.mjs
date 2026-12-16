@@ -3,7 +3,7 @@ import { chromium } from "playwright-core";
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import {
-  copyFile,
+  cp,
   mkdir,
   mkdtemp,
   rm,
@@ -16,17 +16,8 @@ import { join } from "node:path";
 const root = await mkdtemp(join(tmpdir(), "lr-live-"));
 let server, browser;
 try {
-  for (const file of [
-    "manager.js",
-    "web.js",
-    "cuts.js",
-    "media.js",
-    "music.js",
-    "storage.js",
-    "participants.js",
-    "package.json",
-  ])
-    await copyFile(file, join(root, file));
+  for (const file of ["src", "package.json"])
+    await cp(file, join(root, file), { recursive: true });
   for (const file of ["public", "node_modules"])
     await symlink(join(process.cwd(), file), join(root, file));
   const ids = [
@@ -107,7 +98,7 @@ try {
       { cwd: media },
     );
   }
-  server = spawn(process.execPath, ["web.js"], {
+  server = spawn(process.execPath, ["src/web.js"], {
     cwd: root,
     env: { ...process.env, PORT: "17464" },
     stdio: ["ignore", "pipe", "inherit"],

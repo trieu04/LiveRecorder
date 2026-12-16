@@ -15,7 +15,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { recordingRoot } from "./storage.js";
 
-const base = fileURLToPath(new URL(".", import.meta.url));
+const base = fileURLToPath(new URL("../", import.meta.url));
 const socket = ".recorder/control.sock";
 const file = ".recorder/plans.json";
 
@@ -106,7 +106,7 @@ async function runManager() {
     const id = basename(dir);
     const child = spawn(
       process.execPath,
-      ["record.js", name, String(interval), quality],
+      ["src/record.js", name, String(interval), quality],
       {
         env: { ...process.env, LIVE_RECORDER_DIR: dir },
         stdio: ["ignore", "inherit", "inherit", "ipc"],

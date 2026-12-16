@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { schedule } from "./manager.js";
+import { schedule } from "../../src/manager.js";
 
 test("Ghi ngay, hẹn giờ và tự ghi với giờ dừng tùy chọn", () => {
   const parse = (query) => schedule(new URLSearchParams(query), 100);

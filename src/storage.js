@@ -14,7 +14,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
-const base = fileURLToPath(new URL(".", import.meta.url));
+const base = fileURLToPath(new URL("../", import.meta.url));
 const config = join(base, "storage.local.json");
 export const local = join(base, "recordings");
 const volumes = "/Volumes";

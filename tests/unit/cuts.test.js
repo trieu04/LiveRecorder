@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lives, connection, continuous, playlist } from "./cuts.js";
+import { lives, connection, continuous, playlist } from "../../src/cuts.js";
 
 test("One live per user and exact room, across disks and recording gaps", () => {
   const a = {

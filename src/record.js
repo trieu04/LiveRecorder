@@ -19,7 +19,7 @@ const name = arg?.match(
   /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]+)(?:\/live\/?(?:\?.*)?)?$/,
 )?.[1];
 if (!name) {
-  console.error("node record.js @username [interval] [best|hd|sd|low|audio|none] | node record.js --analyze <folder>");
+  console.error("pnpm start @username [interval] [best|hd|sd|low|audio|none] | pnpm start --analyze <folder>");
   process.exit(2);
 }
 const dir =

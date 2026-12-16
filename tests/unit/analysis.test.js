@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { journal, analyze } from "./analysis.js";
+import { journal, analyze } from "../../src/analysis.js";
 
 test("Phân biệt lượt tim và sự kiện, giữ số 0 và khoảng mất dữ liệu", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "live-test-"));

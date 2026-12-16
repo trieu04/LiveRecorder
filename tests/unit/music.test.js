@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, stat, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findMusic, musicData, parseStart } from "./music.js";
+import { findMusic, musicData, parseStart } from "../../src/music.js";
 
 test("Chỉ nhận mốc bắt đầu đoạn nhạc hợp lệ", () => {
   assert.equal(parseStart("0"), 0);

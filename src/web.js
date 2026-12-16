@@ -14,7 +14,7 @@ import { findMusic, musicData, parseStart } from "./music.js";
 const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
-const base = fileURLToPath(new URL(".", import.meta.url));
+const base = fileURLToPath(new URL("../", import.meta.url));
 const root = join(base, "recordings");
 await mkdir(root, { recursive: true, mode: 0o700 });
 const host = "127.0.0.1:" + (process.env.PORT || 7450);

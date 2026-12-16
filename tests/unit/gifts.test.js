@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { giftEvents, giftBins } from "./public/gifts.js";
+import { giftEvents, giftBins } from "../../public/gifts.js";
 
 const base = {
   type: "gift",

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const helper = fileURLToPath(new URL("./.build/identify", import.meta.url));
+const helper = fileURLToPath(new URL("../.build/identify", import.meta.url));
 export const seconds = 12;
 
 export function parseStart(value) {

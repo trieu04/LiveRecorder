@@ -14,7 +14,10 @@
       >
       <nav>
         <button id="archive" class="on">
-          <i data-lucide="library"></i>Thư viện
+          <i data-lucide="radio-tower"></i>Kênh
+        </button>
+        <button id="recordingsTab">
+          <i data-lucide="library"></i>Đã ghi
         </button>
         <button id="dash">
           <i data-lucide="panels-top-left"></i>Phòng xem
@@ -24,7 +27,20 @@
       <span id="status"></span><button class="primary" id="record"></button>
     </div>
   </header>
-  <main class="wrap">
+  <main>
+    <aside id="sessionRail" aria-label="Phiên live">
+      <label
+        ><i data-lucide="search"></i
+        ><input type="search" id="railSearch" placeholder="Tìm phiên…" aria-label="Tìm phiên"
+      /></label>
+      <h2 id="railLiveHead">Đang ghi</h2>
+      <div id="railLive"></div>
+      <h2>Đã ghi <em id="railCount"></em></h2>
+      <div id="railPast"></div>
+      <small id="railEmpty" hidden>Không có phiên phù hợp.</small>
+      <button id="railSample"><i data-lucide="flask-conical"></i>Dữ liệu mẫu</button>
+    </aside>
+    <div id="content" class="wrap">
     <div id="recorderNotice" hidden>
       Bộ ghi đang tắt. Để ghi và chạy lịch, mở terminal riêng và chạy
       <code>pnpm run recorder</code>.
@@ -97,57 +113,89 @@
       </article>
     </div>
     <div id="library">
-      <aside>
-        <h2>Kênh TikTok</h2>
-        <div id="users"></div>
-        <button id="sample">
-          Xem dữ liệu mẫu<i data-lucide="arrow-up-right"></i>
-        </button>
-      </aside>
-      <div class="collection">
-        <section>
-          <h1 id="libraryName">Phiên live</h1>
-        </section>
-        <div id="overview"></div>
-        <div id="bookmarks">
-          <section>
-            <h2>Kênh <em id="favoriteCount"></em></h2>
-            <button id="manageChannels" aria-haspopup="dialog"><i data-lucide="bookmark-plus"></i>Quản lý kênh</button>
-          </section>
-          <div id="favoriteGrid"></div>
-          <small id="noChannels" hidden>Chọn “Quản lý kênh” để thêm kênh và ghi nhanh từ đây.</small>
+      <section class="pageHead">
+        <div>
+          <h1>Kênh <em id="favoriteCount"></em></h1>
+          <small>Lưu kênh, gắn nhãn và ghi nhanh từ một nơi.</small>
         </div>
-        <section class="history">
-          <h2>Đã ghi <em id="saved"></em></h2>
-          <div class="filters">
-            <label
-              ><i data-lucide="search"></i
-              ><input
-                type="search"
-                id="lookup"
-                placeholder="Tìm kênh hoặc ID phòng…"
-                aria-label="Tìm kênh"
-            /></label>
-            <select id="kind" aria-label="Trạng thái">
-              <option value="all">Tất cả phiên</option>
-              <option value="joined">Đã nối</option>
-              <option value="saved">Đã lưu</option>
-              <option value="partial">Gián đoạn</option>
-              <option value="failed">Ghi thất bại</option>
-            </select>
-            <select id="order" aria-label="Sắp xếp">
-              <option value="new">Mới nhất</option>
-              <option value="old">Cũ nhất</option>
-              <option value="long">Dài nhất</option>
-            </select>
-          </div>
-        </section>
-        <section class="bulk">
-          <label><input type="checkbox" id="all" />Chọn tất cả</label>
-          <button id="remove" hidden></button>
-        </section>
-        <div id="history"></div>
+        <div class="pageActions">
+          <button id="checkLive" type="button"><i data-lucide="radar"></i><span>Kiểm tra LIVE</span></button>
+          <small id="checkLiveError" role="alert"></small>
+          <button id="manageChannels" class="primary" aria-haspopup="dialog"><i data-lucide="plus"></i>Thêm kênh</button>
+        </div>
+      </section>
+      <div class="filters channelFilters">
+        <label
+          ><i data-lucide="search"></i
+          ><input
+            type="search"
+            id="channelLookup"
+            placeholder="Tìm tên, @kênh, nhãn, ghi chú…"
+            aria-label="Tìm kênh"
+        /></label>
+        <div id="channelStatus" class="segmented" role="group" aria-label="Trạng thái kênh"></div>
+        <select id="channelScope" aria-label="Phạm vi">
+          <option value="saved">Kênh đã lưu</option>
+          <option value="all">Tất cả kênh</option>
+        </select>
+        <select id="channelSort" aria-label="Sắp xếp kênh">
+          <option value="default">Ghim trước</option>
+          <option value="recent">Ghi gần nhất</option>
+          <option value="count">Nhiều phiên nhất</option>
+          <option value="name">Tên A–Z</option>
+        </select>
       </div>
+      <div id="tagFilter" role="group" aria-label="Lọc theo nhãn" hidden></div>
+      <div id="favoriteGrid"></div>
+      <div id="noChannels" hidden>
+        <span></span>
+        <button type="button" id="clearChannelFilters" class="border" hidden>
+          <i data-lucide="filter-x"></i>Xóa bộ lọc
+        </button>
+      </div>
+    </div>
+    <div id="recordingsPage" hidden>
+      <section class="pageHead">
+        <div>
+          <h1 id="libraryName">Đã ghi</h1>
+          <small>Xem lại, lọc và dọn các phiên live đã lưu.</small>
+        </div>
+        <button id="sample" class="border">
+          <i data-lucide="flask-conical"></i>Xem dữ liệu mẫu
+        </button>
+      </section>
+      <div id="overview"></div>
+      <section class="history">
+        <h2>Phiên đã ghi <em id="saved"></em></h2>
+        <div class="filters">
+          <label
+            ><i data-lucide="search"></i
+            ><input
+              type="search"
+              id="lookup"
+              placeholder="Tìm kênh hoặc ID phòng…"
+              aria-label="Tìm phiên"
+          /></label>
+          <select id="channelPick" aria-label="Kênh"></select>
+          <select id="kind" aria-label="Trạng thái">
+            <option value="all">Tất cả phiên</option>
+            <option value="joined">Đã nối</option>
+            <option value="saved">Đã lưu</option>
+            <option value="partial">Gián đoạn</option>
+            <option value="failed">Ghi thất bại</option>
+          </select>
+          <select id="order" aria-label="Sắp xếp">
+            <option value="new">Mới nhất</option>
+            <option value="old">Cũ nhất</option>
+            <option value="long">Dài nhất</option>
+          </select>
+        </div>
+      </section>
+      <section class="bulk">
+        <label><input type="checkbox" id="all" />Chọn tất cả</label>
+        <button id="remove" hidden></button>
+      </section>
+      <div id="history"></div>
     </div>
     <div id="panel" hidden>
       <div id="loadingDesk" hidden role="status">
@@ -389,6 +437,7 @@
       </div>
       <small id="room"></small>
     </div>
+    </div>
   </main>
   <template id="channelTemplate">
     <div id="channelManager" class="recordFields">
@@ -403,8 +452,7 @@
         </button>
       </form>
       <p id="channelMessage" role="status"></p>
-      <small>Danh sách được lưu trên trình duyệt này. Bỏ lưu vẫn giữ lịch ghi và bản ghi.</small>
-      <div id="channelLists"></div>
+      <small>Danh sách kênh được lưu trên trình duyệt này. Bỏ lưu vẫn giữ lịch ghi và bản ghi.</small>
     </div>
   </template>
   <template id="storageTemplate">
@@ -567,6 +615,19 @@
     </section>
     <div id="body"></div>
   </dialog>
+  <div id="labelPopover" popover role="dialog" aria-labelledby="labelTitle">
+    <section>
+      <h3 id="labelTitle"></h3>
+      <small id="labelStatus" role="status"></small>
+    </section>
+    <label class="popLabel" for="labelEditorInput">Nhãn</label>
+    <div id="labelEditor"></div>
+    <small class="labelHelp"><kbd>Enter</kbd> chọn gợi ý · <kbd>,</kbd> tạo đúng chữ đã gõ · <kbd>⌫</kbd> bỏ nhãn cuối</small>
+    <label class="popLabel" for="labelNote">Ghi chú <small id="labelNoteCount"></small></label>
+    <textarea id="labelNote" rows="5" maxlength="2000"
+      placeholder="Lịch live, sản phẩm, liên hệ…"></textarea>
+    <small class="labelHelp">Tự lưu khi bạn ngừng gõ.</small>
+  </div>
   <dialog id="music" aria-labelledby="musicTitle">
     <section>
       <h2 id="musicTitle"><i data-lucide="audio-lines"></i>ShazamKit</h2>
@@ -624,6 +685,7 @@
     // Paint the review shell even while the player and app modules are loading.
     if (new URLSearchParams(location.search).get("live")) {
       document.getElementById("library").hidden = true;
+      document.body.classList.add("reviewing");
       const panel = document.getElementById("panel");
       panel.setAttribute("aria-busy", "true");
       panel.hidden = false;

@@ -1149,7 +1149,8 @@ async function fetchAccount(user) {
     const profile = await api("/account?user=" + encodeURIComponent(user));
     if (!Number.isFinite(profile.expiresAt)) return;
     profiles.set(user, profile);
-    if (!$("library").hidden) library();
+    if (listing()) library();
+    else renderRail();
     for (const el of document.querySelectorAll("[data-channel] .accountName")) {
       if (el.parentElement.dataset.channel !== user) continue;
       el.innerHTML = channelChoiceLabel(user);
@@ -1159,12 +1160,23 @@ async function fetchAccount(user) {
     // Keep the handle available when TikTok cannot resolve the account.
   }
 }
+// LIVE and recording are separate states. LIVE comes from the recorder's shared
+// TikTok checks, or from a recording that is connected to the room right now.
+function recordingLive(user) {
+  return state.sessions?.some((s) => s.activeId && s.status === "live" && name(s.id).toLowerCase() === user);
+}
+function liveOf(user) {
+  const key = user.toLowerCase();
+  if (recordingLive(key)) return { live: true };
+  return state.liveStatus?.[key];
+}
+const isOnAir = (user) => !!liveOf(user)?.live;
 function ownerAvatar(user) {
   const photo = ownerPhoto(user.toLowerCase());
   const img = photo
     ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(photo).replaceAll('"', "&quot;")}">`
     : "";
-  return `<b class="owner" aria-hidden="true">${esc(user[0].toUpperCase())}${img}</b>`;
+  return `<b class="owner${isOnAir(user) ? " onAir" : ""}" aria-hidden="true">${esc(user[0].toUpperCase())}${img}</b>`;
 }
 function currentRecording(session) {
   const sources = sourcesOf(session);
@@ -1564,11 +1576,11 @@ function channelSet(storageKey) {
     return new Set();
   }
 }
-const savedChannels = () => channelSet("savedChannels");
+const savedChannels = () => new Set(state.savedChannels ?? []);
 const pinnedChannels = () => channelSet("pinnedChannels");
 
-function channelOrder(pins, saved, plans, recent = []) {
-  return [...new Set([...pins, ...saved, ...plans, ...recent])];
+function channelOrder(...groups) {
+  return [...new Set(groups.flatMap((group) => [...group]))];
 }
 
 function pinButton(user, pinned) {
@@ -1583,108 +1595,587 @@ function togglePin(user, container) {
   try {
     localStorage.setItem("pinnedChannels", JSON.stringify([...pins]));
   } catch {
-    const message = modal.open ? $("channelMessage") : $("warning");
-    message.textContent = "Không thể lưu trạng thái ghim trên trình duyệt này.";
+    $("warning").textContent = "Không thể lưu trạng thái ghim trên trình duyệt này.";
     return;
   }
   library();
   container.querySelector(`[data-pin="${user}"]`)?.focus();
 }
+// The page changes at once; a failed save is undone. Polls that overlap a
+// save keep the local list, since their answer may predate it.
+let savedEdits = 0;
+let savedPending = 0;
+function applySaved(add, remove) {
+  const next = new Set(state.savedChannels ?? []);
+  for (const key of add) next.add(key);
+  for (const key of remove) next.delete(key);
+  state.savedChannels = [...next];
+}
+async function updateSaved({ add = [], remove = [] }) {
+  savedEdits++;
+  savedPending++;
+  applySaved(add, remove);
+  try {
+    const { savedChannels } = await api("/saved-channels", true, { add, remove });
+    if (savedPending === 1) state.savedChannels = savedChannels;
+    return savedChannels;
+  } catch (err) {
+    applySaved(remove, add);
+    library();
+    throw err;
+  } finally {
+    savedPending--;
+  }
+}
+// One-time move of the list kept by earlier builds in this browser.
+let savedImport;
+async function importSavedChannels() {
+  const legacy = channelSet("savedChannels");
+  const list = legacy.size ? await updateSaved({ add: [...legacy] }) : [];
+  localStorage.removeItem("savedChannels");
+  return list;
+}
+
+// Labels and notes live in LiveRecorder so every browser on this machine sees them.
+const attr = (s) => esc(s).replaceAll('"', "&quot;");
+function noteOf(user) {
+  const note = state.channelNotes?.[user];
+  return { tags: Array.isArray(note?.tags) ? note.tags : [], note: note?.note || "" };
+}
+const tagKey = (tag) => tag.toLocaleLowerCase("vi");
+function tagTone(tag) {
+  let hash = 0;
+  for (const char of tagKey(tag)) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return "tone" + (hash % 6);
+}
+function tagChip(tag, pressed) {
+  return `<button type="button" class="tag ${tagTone(tag)}" data-tag="${attr(tag)}"
+    aria-pressed="${pressed}" title="${pressed ? "Bỏ lọc" : "Lọc theo"} nhãn ${attr(tag)}">${esc(tag)}</button>`;
+}
+function allTags() {
+  const tags = new Map();
+  for (const value of Object.values(state.channelNotes || {}))
+    for (const tag of value?.tags || []) {
+      const entry = tags.get(tagKey(tag)) || { tag, count: 0 };
+      entry.count++;
+      tags.set(tagKey(tag), entry);
+    }
+  return [...tags.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "vi"));
+}
+// Match "ban hang" with "Bán hàng" while typing.
+const fold = (text) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").replace(/[đĐ]/g, "d").toLowerCase();
+const tagLimits = { count: 12, length: 32 };
+
+// Saves for one channel run in order; polling keeps the optimistic value meanwhile.
+const noteQueues = new Map();
+let noteSaves = 0;
+function saveNote(user, patch) {
+  const next = { ...noteOf(user), ...patch };
+  state.channelNotes = { ...state.channelNotes, [user]: next };
+  noteSaves++;
+  const run = (noteQueues.get(user) || Promise.resolve())
+    .catch(() => {})
+    .then(() => api("/channel-notes", true, { name: user, ...noteOf(user) }))
+    .then((notes) => {
+      if (noteSaves === 1) state.channelNotes = notes;
+      return notes;
+    })
+    .finally(() => {
+      noteSaves--;
+      if (noteQueues.get(user) === run) noteQueues.delete(user);
+    });
+  noteQueues.set(user, run);
+  library();
+  return run;
+}
+
+let editorCount = 0;
+function tagEditor(root, { tags, label, onChange }) {
+  const listId = "tagOptions" + ++editorCount;
+  let value = [...tags];
+  let options = [];
+  let active = -1;
+  root.classList.add("tagEditor");
+  root.innerHTML = `<div class="tagField">
+      <span class="tagTokens"></span>
+      <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"
+        aria-controls="${listId}" aria-label="${attr(label)}" autocomplete="off" id="${root.id}Input"
+        autocapitalize="off" spellcheck="false" enterkeyhint="done">
+    </div>
+    <ul class="tagOptions" role="listbox" id="${listId}" aria-label="Gợi ý nhãn" hidden></ul>
+    <small class="tagHint" aria-live="polite"></small>`;
+  const field = root.querySelector(".tagField");
+  const tokens = root.querySelector(".tagTokens");
+  const input = root.querySelector("input");
+  const list = root.querySelector("ul");
+  const hint = root.querySelector(".tagHint");
+  const say = (text) => (hint.textContent = text);
+  function renderTokens() {
+    tokens.innerHTML = value.map((tag, i) =>
+      `<span class="tag ${tagTone(tag)}">${esc(tag)}<button type="button" data-drop="${i}"
+        aria-label="Bỏ nhãn ${attr(tag)}" title="Bỏ nhãn">${icon("x")}</button></span>`).join("");
+    input.placeholder = value.length ? "Thêm nhãn…" : "Gõ để tìm hoặc tạo nhãn…";
+    icons();
+  }
+  function renderOptions() {
+    const text = input.value.replace(/\s+/g, " ").trim();
+    const query = fold(text);
+    const chosen = new Set(value.map(tagKey));
+    const known = allTags();
+    const matches = known
+      .filter(({ tag }) => !chosen.has(tagKey(tag)) && fold(tag).includes(query))
+      .sort((a, b) => fold(b.tag).startsWith(query) - fold(a.tag).startsWith(query))
+      .slice(0, 8);
+    options = matches.map(({ tag, count }) => ({ tag, count }));
+    if (text && !known.some(({ tag }) => tagKey(tag) === tagKey(text)) && !chosen.has(tagKey(text)))
+      options.push({ tag: text, create: true });
+    if (active >= options.length) active = options.length - 1;
+    const open = document.activeElement === input && options.length > 0;
+    list.innerHTML = options.map((option, i) => `<li role="option" id="${listId}-${i}" data-pick="${i}"
+      aria-selected="${i === active}">${option.create
+        ? `${icon("plus")}<span>Tạo nhãn</span><span class="tag ${tagTone(option.tag)}">${esc(option.tag)}</span>`
+        : `<span class="tag ${tagTone(option.tag)}">${esc(option.tag)}</span><small>${option.count} kênh</small>`}</li>`).join("");
+    list.hidden = !open;
+    input.setAttribute("aria-expanded", String(open));
+    if (open && active >= 0) {
+      input.setAttribute("aria-activedescendant", `${listId}-${active}`);
+      list.children[active]?.scrollIntoView({ block: "nearest" });
+    } else input.removeAttribute("aria-activedescendant");
+    icons();
+  }
+  function commit() {
+    renderTokens();
+    renderOptions();
+    onChange([...value]);
+  }
+  function add(raw) {
+    const text = raw.replace(/\s+/g, " ").trim();
+    if (!text) return;
+    if (text.length > tagLimits.length) return say(`Mỗi nhãn tối đa ${tagLimits.length} ký tự.`);
+    input.value = "";
+    active = -1;
+    if (value.some((tag) => tagKey(tag) === tagKey(text))) {
+      say(`Đã có nhãn “${text}”.`);
+      return renderOptions();
+    }
+    if (value.length >= tagLimits.count) return say(`Mỗi kênh tối đa ${tagLimits.count} nhãn.`);
+    // Reuse the existing spelling so one label never splits by letter case.
+    value.push(allTags().find(({ tag }) => tagKey(tag) === tagKey(text))?.tag || text);
+    say("");
+    commit();
+  }
+  function drop(index) {
+    const [tag] = value.splice(index, 1);
+    say(`Đã bỏ nhãn “${tag}”.`);
+    commit();
+    input.focus();
+  }
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    const text = input.value.trim();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!options.length) return;
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      active = (active + step + options.length + (active < 0 && step < 0 ? 1 : 0)) % options.length;
+      renderOptions();
+    } else if (event.key === "Enter") {
+      if (active >= 0 && !list.hidden) {
+        event.preventDefault();
+        add(options[active].tag);
+      } else if (text) {
+        event.preventDefault();
+        add(text);
+      }
+    } else if (event.key === "," || (event.key === "Tab" && text && !event.shiftKey)) {
+      event.preventDefault();
+      add(text);
+    } else if (event.key === "Backspace" && !input.value && value.length) {
+      event.preventDefault();
+      drop(value.length - 1);
+    } else if (event.key === "Escape" && (input.value || active >= 0)) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      active = -1;
+      renderOptions();
+    }
+  });
+  input.addEventListener("input", () => {
+    if (input.value.includes(",")) {
+      const parts = input.value.split(",");
+      input.value = "";
+      for (const part of parts.slice(0, -1)) add(part);
+      input.value = parts.at(-1);
+    }
+    active = input.value.trim() ? 0 : -1;
+    say("");
+    renderOptions();
+  });
+  input.addEventListener("focus", renderOptions);
+  input.addEventListener("blur", () => {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  });
+  // Keep focus in the input while picking with the mouse.
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("click", (event) => {
+    const index = event.target.closest("[data-pick]")?.dataset.pick;
+    if (index !== undefined) add(options[index].tag);
+  });
+  field.addEventListener("click", (event) => {
+    const index = event.target.closest("[data-drop]")?.dataset.drop;
+    if (index !== undefined) return drop(Number(index));
+    input.focus();
+  });
+  renderTokens();
+  return { input, refresh: renderOptions };
+}
+
+// Quick label editor anchored to a channel row. Every change saves immediately.
+const labelPopover = $("labelPopover");
+let labelUser = "";
+let labelEditor;
+function placeLabels() {
+  if (!labelPopover.matches(":popover-open")) return;
+  const anchor = $("favoriteGrid").querySelector(`[data-key="${labelUser}"] [data-labels]`);
+  if (!anchor) return;
+  const box = anchor.getBoundingClientRect();
+  const width = labelPopover.offsetWidth;
+  const height = labelPopover.offsetHeight;
+  const below = box.bottom + 6 + height <= innerHeight || box.top < height + 6;
+  labelPopover.style.left = Math.max(8, Math.min(box.left, innerWidth - width - 8)) + "px";
+  labelPopover.style.top = (below ? box.bottom + 6 : box.top - height - 6) + "px";
+}
+let labelClosedAt = 0;
+let labelEscape = false;
+let noteTimer = 0;
+let flushNote = () => {};
+function openLabels(user, focus = "tags") {
+  // The anchor click that light-dismissed the popover should not reopen it.
+  if (labelUser === user && performance.now() - labelClosedAt < 300) return;
+  if (labelPopover.matches(":popover-open")) {
+    labelPopover.hidePopover();
+    if (labelUser === user) return;
+  }
+  labelUser = user;
+  $("labelTitle").textContent = "Nhãn và ghi chú @" + user;
+  $("labelStatus").textContent = "";
+  let version = 0;
+  function persist(patch) {
+    const current = ++version;
+    $("labelStatus").textContent = "Đang lưu…";
+    saveNote(user, patch)
+      .then(() => {
+        if (current === version) $("labelStatus").textContent = "Đã lưu";
+      })
+      .catch((error) => {
+        $("labelStatus").textContent = error.message;
+        refresh();
+      });
+  }
+  labelEditor = tagEditor($("labelEditor"), {
+    tags: noteOf(user).tags,
+    label: "Nhãn cho @" + user,
+    onChange(tags) {
+      persist({ tags });
+      requestAnimationFrame(placeLabels);
+    },
+  });
+  const text = $("labelNote");
+  text.value = noteOf(user).note;
+  const count = () => ($("labelNoteCount").textContent = `${text.value.length}/2000`);
+  count();
+  // Notes save shortly after typing stops, and immediately when the popup closes.
+  flushNote = () => {
+    clearTimeout(noteTimer);
+    if (text.value.trim() !== noteOf(user).note) persist({ note: text.value });
+  };
+  text.oninput = () => {
+    count();
+    $("labelStatus").textContent = "";
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(flushNote, 700);
+  };
+  text.onblur = flushNote;
+  labelPopover.showPopover();
+  placeLabels();
+  if (focus === "note") {
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+  } else labelEditor.input.focus();
+}
+labelPopover.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") labelEscape = true;
+});
+labelPopover.addEventListener("toggle", (event) => {
+  if (event.newState !== "closed") return;
+  flushNote();
+  labelClosedAt = performance.now();
+  if (tagFilterOn()) library();
+  if (labelEscape)
+    $("favoriteGrid").querySelector(`[data-key="${labelUser}"] [data-labels]`)?.focus({ preventScroll: true });
+  labelEscape = false;
+});
+addEventListener("resize", placeLabels);
+addEventListener("scroll", placeLabels, { passive: true });
+
 const pendingActions = new Map();
 const channelErrors = new Map();
 function channelHTML(item) {
-  const { id: key, session, recording, plan, pinned, count, pending, error } = item;
+  const { id: key, session, recording, plan, pinned, count, pending, error, note, saved } = item;
   const auto = plan?.mode === "auto";
   const disabled = pending || state.recorderOnline === false ? "disabled" : "";
   const configure = recording ? "Xem cấu hình ghi" : auto ? "Cấu hình tự ghi" : "Cấu hình ghi";
   const settings = recording || !plan || auto
-    ? `<button class="settings" data-configure="${key}" title="${configure} @${key}" aria-label="${configure} @${key}" ${pending ? "disabled" : ""}>${icon("sliders-horizontal")}</button>` : "";
-  const status = recording ? badge(session)
-    : plan ? `<em class="scheduled">${icon(auto ? "repeat" : "calendar-clock")}${auto ? "Tự động" : "Hẹn giờ"}</em>`
-    : session ? '<em class="recent">Phiên gần nhất</em>' : '<em class="idle">Chưa ghi</em>';
+    ? `<button class="settings" data-configure="${key}" title="${configure}" aria-label="${configure} @${key}" ${pending ? "disabled" : ""}>${icon("sliders-horizontal")}</button>` : "";
   const defaults = item.defaults;
-  const capture = defaults.quality === "none" && defaults.previewMinutes
-    ? `Kiểm tra ảnh mỗi ${defaults.previewMinutes} phút`
-    : !hasVideo(defaults.quality) ? "Chỉ chụp ảnh bìa"
-    : defaults.interval ? `Ảnh mỗi ${defaults.interval} giây` : "Tắt chụp ảnh";
-  let details = "";
-  if (plan) {
-    const quality = qualityNames[plan.quality] || "Video";
-    const statusText = !auto && plan.start > Date.now()
-      ? "Từ " + localTime(plan.start)
-      : plan.status === "retry" ? "Chờ lượt thử lại"
-      : plan.status === "checking" ? "Đang kiểm tra" : "Chờ LIVE";
-    details = recording ? "" : `<div class="cardLine">${icon("clock-3")}${statusText}</div>
-      ${plan.end ? `<small>Đến ${localTime(plan.end)}</small>` : ""}`;
-    details += `<div class="cardLine">${recording ? icon("repeat") + "Tự động · " : icon("sliders-horizontal")}<span>${quality}</span></div>`;
-  } else if (!recording) {
-    details = session
-      ? `<div class="cardLine">${icon("calendar-days")}${stamp(session)}</div>
-         <div class="cardLine">${icon("layers-3")}${count} phiên live</div>`
-      : `<div class="cardLine">${icon(recordingType(null, defaults)[0])}${qualityNames[defaults.quality]}</div>
-         <div class="cardLine">${icon("camera")}${capture}</div>`;
-  }
+  const line = (symbol, text, title = "", extra = "") =>
+    `<span class="metaItem${extra}"${title ? ` title="${attr(title)}"` : ""}>${icon(symbol)}<span>${text}</span></span>`;
+  // Fixed settings: the running job, the plan, or the channel defaults.
+  const cfg = (recording && state.recordingConfigs?.[session.activeId || session.id]) || plan || defaults;
+  const type = recording ? recordingType(session) : recordingType(null, cfg);
+  const typeText = type[1] === "Video" ? qualityNames[cfg.quality] || "Video" : type[1];
+  const capture = cfg.quality === "none"
+    ? cfg.previewMinutes ? `Ảnh LIVE mỗi ${cfg.previewMinutes} phút` : "Không lưu ảnh LIVE"
+    : !hasVideo(cfg.quality) ? "Chỉ ảnh bìa"
+    : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
+  const config = [
+    plan
+      ? line(auto ? "repeat" : "calendar-clock",
+          auto ? "Tự động khi LIVE" : "Hẹn giờ" + (plan.start > Date.now() ? " từ " + localTime(plan.start) : ""),
+          "", " strong")
+      : recording ? line("hand", "Ghi thủ công", "", " strong") : line("calendar-x", "Chưa lên lịch"),
+    line(type[0], typeText, "Nội dung ghi", " mediaType"),
+    line("camera", capture),
+  ];
+  if (plan?.end) config.push(line("flag", "Đến " + localTime(plan.end)));
+  config.push(`<a class="metaItem tiktokLink" href="https://www.tiktok.com/@${encodeURIComponent(key)}"
+    target="_blank" rel="noopener noreferrer" title="Mở trang TikTok của @${key}">${icon("external-link")}<span>tiktok.com/@${esc(key)}</span></a>`);
+  // Changing state: live numbers, waiting status and history.
+  const activity = [];
   if (recording) {
-    if (!plan) details = `<div class="cardLine">${icon("calendar-days")}${stamp(session)}</div>`;
-    details = liveFacts(session) + details +
-      `<small class="deadline">${deadlineText(session)}</small>`;
+    // Recording time leads the activity column; the cover keeps only the picture.
+    activity.push(`<time class="recordTime ${session.status}" title="Thời gian ghi">${time(session.ms)}</time>`);
+    activity.push(liveFacts(session));
+    if (session.status !== "live") activity.push(line("loader", labels[session.status] || "Đang kết nối", "", " strong"));
+    if (session.started)
+      activity.push(line("play", "Bắt đầu " + localTime(session.started), stamp(session)));
+    const deadline = deadlineText(session);
+    if (deadline) activity.push(line("timer", deadline));
+  } else {
+    if (plan) {
+      const statusText = !auto && plan.start > Date.now()
+        ? "Chờ đến giờ"
+        : plan.status === "retry" ? "Chờ lượt thử lại"
+        : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
+      activity.push(line("clock-3", statusText, "", " strong"));
+    }
+    activity.push(session?.started
+      ? line("history", "Gần nhất " + localTime(session.started), stamp(session))
+      : line("history", "Chưa có phiên"));
+    // Audience of the latest session: time-weighted mean viewers and final heart total.
+    const avg = session?.averageViewers;
+    if (Number.isFinite(avg) || Number.isFinite(session?.hearts))
+      activity.push(`<span class="metaItem lastStats" title="Phiên gần nhất: trung bình người xem · tổng tim">
+        ${icon("users")}<span>${fmt(avg)}</span>${icon("heart")}<span>${fmt(session.hearts)}</span></span>`);
   }
   const cancel = auto ? "Tắt tự ghi" : "Hủy lịch";
   const actions = [];
   if (recording) {
     actions.push(`<button class="end" data-stop="${session.id}" ${session.status === "saving" ? "disabled" : ""}>${icon("square")}Dừng</button>`);
-    if (!plan) actions.push(`<button data-open="${session.id}">${icon("eye")}Xem phiên</button>`);
-  } else if (plan && session) {
-    actions.push(`<button data-open="${session.id}">${icon("history")}Phiên gần nhất</button>`);
   }
   if (plan) {
     actions.push(`<button data-cancel="${key}" aria-label="${cancel} @${key}" ${disabled}>${pending ? "Đang xử lý…" : cancel}</button>`);
-  } else if (!recording) {
+  } else if (recording) {
+    // Queue the next recording while this one runs.
+    actions.push(`<button data-auto="${key}" aria-label="Tự động ghi @${key} lần LIVE sau" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>
+      <button data-timer="${key}" aria-label="Hẹn giờ ghi @${key}" ${disabled}>${icon("calendar-clock")}Hẹn giờ</button>`);
+  } else {
     const start = state.recorderOnline === false ? "Bộ ghi tắt" : pending === "now" ? "Đang bật…" : "Ghi ngay";
     actions.push(`<button data-start="${key}" aria-label="${start} @${key}" ${disabled}>${icon("circle-dot")}${start}</button>
       <button data-auto="${key}" aria-label="Tự động ghi @${key} khi LIVE" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>
       <button data-timer="${key}" aria-label="Hẹn giờ ghi @${key}" ${disabled}>${icon("calendar-clock")}Hẹn giờ</button>`);
   }
+  const live = item.live;
+  const liveTitle = live?.live
+    ? "Đang LIVE" + (live.checkedAt ? " · kiểm tra lúc " + localTime(live.checkedAt) : "") : "";
+  const identity = ownerAvatar(key) +
+    `<span class="cardName" title="${attr([displayName(key), "@" + key, liveTitle].filter(Boolean).join(" · "))}">${ownerLabel(key)}` +
+    (liveTitle ? `<span class="srOnly">, ${esc(liveTitle)}</span>` : "") + `</span>`;
+  const labeled = note.tags.length > 0 || !!note.note;
+  const tags = note.tags.map((tag) => tagChip(tag, channelTags.has(tagKey(tag)))).join("") +
+    `<button type="button" class="addLabel${labeled ? " iconOnly" : ""}" data-labels="${key}" aria-haspopup="dialog"
+      title="${labeled ? "Sửa nhãn và ghi chú" : "Thêm nhãn, ghi chú"}" aria-label="${labeled ? "Sửa" : "Thêm"} nhãn và ghi chú @${key}">${icon(labeled ? "pencil" : "tag")}${labeled ? "" : "Nhãn, ghi chú"}</button>`;
+  const saveLabel = saved ? "Bỏ lưu kênh" : "Lưu kênh";
+  const tools = settings +
+    (count ? `<button type="button" data-sessions="${key}" title="Xem ${count} phiên đã ghi" aria-label="Xem ${count} phiên đã ghi của @${key}">${icon("library")}<span>${count}</span></button>` : "") +
+    `<button type="button" class="saveChannel" ${saved ? "data-forget" : "data-save"}="${key}" aria-pressed="${saved}"
+      title="${saveLabel}" aria-label="${saveLabel} @${key}">${icon("bookmark")}</button>` +
+    pinButton(key, pinned);
   const card = document.createElement("article");
-  card.className = "mediaCard" + (recording ? " channel" : "");
+  card.className = "channelRow" + (recording ? " channel" : "") + (pinned ? " pinned" : "");
   card.dataset.layout = item.layout;
   card.setAttribute("aria-busy", String(!!pending));
+  const img = session?.thumb
+    ? `<img loading="lazy" alt="" src="/media/${session.thumbId || session.id}/${session.thumb}">` : "";
+  // Only the duration sits on the cover; status and type live in the text column.
+  const cover = `<div class="preview">${img}${img ? "" : icon(session ? "image" : "radio")}</div>` +
+    (session && !recording ? `<time>${time(session.ms)}</time>` : "");
   card.innerHTML = `
-    ${cardHeader(key, settings + pinButton(key, pinned), session)}
-    ${cardPreview(session, status, item.recordingType)}
-    <div class="cardDetails">${details}${error ? `<small role="alert">${esc(error)}</small>` : ""}</div>
-    <div class="cardActions">${actions.join("")}</div>`;
+    ${session
+      ? `<button data-open="${session.id}" class="screen" aria-label="Mở phiên @${key} ${stamp(session)}">${cover}</button>`
+      : `<div class="screen">${cover}</div>`}
+    <div class="channelInfo">
+      ${session ? `<button class="identity" data-open="${session.id}">${identity}</button>` : `<div class="identity">${identity}</div>`}
+      ${error ? `<small class="channelError" role="alert">${esc(error)}</small>` : ""}
+      <div class="tags">${tags}</div>
+      ${note.note ? `<button type="button" class="channelNote" data-labels="${key}" data-focus="note"
+        aria-haspopup="dialog" title="Sửa ghi chú">${esc(note.note)}</button>` : ""}
+    </div>
+    <div class="channelActivity" aria-label="Hoạt động">${activity.join("")}</div>
+    <div class="channelConfig" aria-label="Cấu hình">${config.join("")}</div>
+    <div class="channelSide">
+      <div class="channelTools">${tools}</div>
+      <div class="cardActions">${actions.join("")}</div>
+    </div>`;
   return card;
 }
+
+// Channel page filters.
+const channelTags = new Set();
+let tagMatch = "any";
+let untagged = false;
+let tagsExpanded = false;
+const tagFilterOn = () => untagged || channelTags.size > 0;
+let channelState = "all";
+const channelStates = {
+  all: "Tất cả", onair: "Đang LIVE", recording: "Đang ghi", auto: "Tự động", timer: "Hẹn giờ", idle: "Chưa lên lịch",
+};
+const stateOf = (item) =>
+  item.recording ? "recording" : item.plan?.mode === "auto" ? "auto" : item.plan ? "timer" : "idle";
 function renderFavorites(users) {
   const plans = new Map((state.plans || []).map((p) => [p.name.toLowerCase(), p]));
   const pins = pinnedChannels();
+  const saved = savedChannels();
   const active = new Map(state.active.map((id) => [name(id).toLowerCase(), currentLive(id)]));
   const latest = new Map();
   for (const s of state.sessions) {
     const key = name(s.id).toLowerCase();
     if (!latest.has(key)) latest.set(key, s);
   }
-  const keys = channelOrder(pins, savedChannels(), plans.keys(), active.keys());
-  $("favoriteCount").textContent = keys.length;
-  const items = keys.map((id) => {
+  const everything = $("channelScope").value === "all";
+  const keys = channelOrder(pins, saved, plans.keys(), active.keys(), everything ? users.keys() : []);
+  const tagList = allTags();
+  const known = new Set(tagList.map(({ tag }) => tagKey(tag)));
+  for (const key of channelTags) if (!known.has(key)) channelTags.delete(key);
+  const q = $("channelLookup").value.trim().toLocaleLowerCase("vi").replace(/^@/, "");
+  let items = keys.map((id) => {
     if (!active.has(id)) void fetchAccount(id);
     const session = active.get(id) || latest.get(id);
     const recording = !!active.get(id);
-    const item = {
+    return {
       defaults: channelConfig(id),
       recordingType: recordingType(session, recording ? null : plans.get(id)),
-      id, recording, plan: plans.get(id), pinned: pins.has(id), count: users.get(id) || 0,
-      pending: pendingActions.get(id), error: channelErrors.get(id),
+      id, recording, plan: plans.get(id), pinned: pins.has(id), saved: saved.has(id),
+      count: users.get(id) || 0, note: noteOf(id), live: liveOf(id),
+      pending: pendingActions.get(id), error: channelErrors.get(id), session,
     };
+  });
+  const total = items.length;
+  const searched = items.filter(({ id, note }) =>
+    !q || [id, displayName(id), note.note, ...note.tags].some((v) => v.toLocaleLowerCase("vi").includes(q)));
+  const editing = labelPopover.matches(":popover-open") ? labelUser : "";
+  const matchesTags = ({ id, note }) => {
+    // The row being labeled stays put until its editor closes.
+    if (id === editing) return true;
+    const keys = note.tags.map(tagKey);
+    if (untagged) return !keys.length;
+    if (!channelTags.size) return true;
+    return tagMatch === "all"
+      ? [...channelTags].every((key) => keys.includes(key))
+      : keys.some((key) => channelTags.has(key));
+  };
+  // "Đang LIVE" overlaps the other states: a live channel may or may not be recording.
+  const statusOk = (item) => channelState === "all" ||
+    (channelState === "onair" ? !!item.live?.live : stateOf(item) === channelState);
+  const tagged = searched.filter(matchesTags);
+  const counts = { all: tagged.length };
+  for (const item of tagged) {
+    counts[stateOf(item)] = (counts[stateOf(item)] || 0) + 1;
+    if (item.live?.live) counts.onair = (counts.onair || 0) + 1;
+  }
+  // Each facet counts with the other filters applied, so numbers predict the result.
+  const tagCounts = new Map();
+  let untaggedCount = 0;
+  for (const { note } of searched.filter(statusOk)) {
+    if (!note.tags.length) untaggedCount++;
+    for (const tag of note.tags) tagCounts.set(tagKey(tag), (tagCounts.get(tagKey(tag)) || 0) + 1);
+  }
+  items = tagged.filter(statusOk);
+  const sort = $("channelSort").value;
+  const label = (id) => (displayName(id) || id).toLocaleLowerCase("vi");
+  if (sort === "name") items.sort((a, b) => label(a.id).localeCompare(label(b.id), "vi"));
+  if (sort === "count") items.sort((a, b) => b.count - a.count);
+  // Recording channels lead, longest-running first; the rest follow by latest session.
+  if (sort === "recent")
+    items.sort((a, b) =>
+      b.recording - a.recording ||
+      (a.recording
+        ? (a.session?.started || Infinity) - (b.session?.started || Infinity) ||
+          (b.session?.ms || 0) - (a.session?.ms || 0)
+        : (b.session?.started || 0) - (a.session?.started || 0)));
+  const statusHTML = Object.entries(channelStates)
+    .filter(([value]) => value === "all" || counts[value] || value === channelState)
+    .map(([value, text]) => `<button type="button" data-state="${value}" aria-pressed="${channelState === value}">${text}<small>${counts[value] || 0}</small></button>`)
+    .join("");
+  if ($("channelStatus").dataset.key !== statusHTML) {
+    $("channelStatus").dataset.key = statusHTML;
+    $("channelStatus").innerHTML = statusHTML;
+  }
+  $("tagFilter").hidden = !tagList.length;
+  const shown = tagList.filter(({ tag }) => tagCounts.get(tagKey(tag)) || channelTags.has(tagKey(tag)));
+  const limit = 10;
+  const visible = tagsExpanded || shown.length <= limit + 2
+    ? shown
+    : shown.filter(({ tag }, i) => i < limit || channelTags.has(tagKey(tag)));
+  const hiddenCount = shown.length - visible.length;
+  const chips = visible.map(({ tag }) => tagChip(tag, channelTags.has(tagKey(tag)))
+    .replace("</button>", `<small>${tagCounts.get(tagKey(tag)) || 0}</small></button>`)).join("");
+  const tagHTML = `<span class="tagLabel">${icon("tag")}Nhãn</span>${chips}
+    ${hiddenCount ? `<button type="button" class="moreTags" data-more aria-expanded="false">+${hiddenCount} nhãn</button>`
+      : tagsExpanded && shown.length > limit + 2 ? `<button type="button" class="moreTags" data-more aria-expanded="true">Thu gọn</button>` : ""}
+    <button type="button" class="tag untagged" data-untagged aria-pressed="${untagged}"
+      title="Kênh chưa có nhãn nào">Chưa gắn nhãn<small>${untaggedCount}</small></button>
+    ${channelTags.size > 1 ? `<span class="tagMatch" role="group" aria-label="Cách khớp nhãn">
+      <button type="button" data-match="any" aria-pressed="${tagMatch === "any"}" title="Kênh có ít nhất một nhãn đã chọn">Bất kỳ</button>
+      <button type="button" data-match="all" aria-pressed="${tagMatch === "all"}" title="Kênh có đủ mọi nhãn đã chọn">Tất cả</button>
+    </span>` : ""}
+    ${tagFilterOn() ? `<button type="button" class="clearTag" data-cleartags>${icon("x")}Bỏ lọc nhãn</button>` : ""}`;
+  if ($("tagFilter").dataset.key !== tagHTML) {
+    $("tagFilter").dataset.key = tagHTML;
+    $("tagFilter").innerHTML = tagHTML;
+  }
+  $("favoriteCount").textContent = items.length === total ? total : items.length + "/" + total;
+  items = items.map((item) => {
+    const { session, recording } = item;
     // Ticks and live thumbnails update in place, preserving focus and decoded photos.
-    const layout = JSON.stringify([item, displayName(id), ownerPhoto(id), state.recorderOnline,
+    const layout = JSON.stringify([{ ...item, session: undefined }, displayName(item.id), ownerPhoto(item.id),
+      state.recorderOnline, [...channelTags],
       recording ? [session.id, session.status, session.quality, deadlineText(session)] : session?.id,
-      !recording && session?.thumb, session?.started]);
-    return { ...item, session, layout };
+      !recording && [session?.thumb, session?.averageViewers, session?.hearts], session?.started]);
+    return { ...item, layout };
   });
   syncRows($("favoriteGrid"), items, channelHTML, updateChannel);
+  placeLabels();
+  const filtered = !!q || channelState !== "all" || tagFilterOn();
   $("noChannels").hidden = !!items.length;
+  $("clearChannelFilters").hidden = !filtered;
+  $("noChannels").firstElementChild.textContent = total
+    ? "Không có kênh phù hợp bộ lọc."
+    : everything ? "Chưa có kênh nào. Chọn “Thêm kênh” để bắt đầu."
+    : "Chọn “Thêm kênh” để lưu kênh và ghi nhanh từ đây, hoặc chuyển sang “Tất cả kênh”.";
 }
 const accountPattern =
   /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?(\w[\w.]{0,63})(?:\/live\/?(?:\?.*)?)?$/;
@@ -1699,53 +2190,41 @@ function parseAccounts(text) {
   return unique;
 }
 
-function renderChannelLists() {
-  const list = $("channelLists");
-  if (!modal.open || !list) return;
-  const saved = savedChannels();
-  const pins = pinnedChannels();
-  const users = channelOrder(pins, saved,
-    (state.plans || []).map((plan) => plan.name.toLowerCase()),
-    state.ids.map((id) => name(id).toLowerCase()),
-  );
-  const rows = users.map((user) => {
-    const remove = saved.has(user);
-    const action = remove ? "Bỏ lưu" : "Lưu";
-    return `<section>
-      ${ownerAvatar(user)}
-      <div>${ownerLabel(user)}</div>
-      ${pinButton(user, pins.has(user))}
-      <button class="border" ${remove ? "data-forget" : "data-save"}="${user}"
-        aria-label="${action} @${user}">${action}</button>
-    </section>`;
-  }).join("");
-  const html = users.length ? `<h3>Kênh <em>${users.length}</em></h3>${rows}` : "";
-  if (list.dataset.key !== html) {
-    list.dataset.key = html;
-    list.innerHTML = html;
-    icons();
-  }
+// Saved channels are checked in rounds by the recorder: on this button, when a
+// channel is added, and every 15-20 minutes. Polling the page costs nothing.
+function updateCheckLive() {
+  const button = $("checkLive");
+  const round = state.liveRound;
+  const offline = state.recorderOnline === false;
+  button.disabled = offline || !!round?.running;
+  button.setAttribute("aria-busy", String(!!round?.running));
+  setText(button.querySelector("span"), round?.running
+    ? `Đang kiểm tra ${round.done}/${round.total}` : "Kiểm tra LIVE");
+  button.title = offline ? "Bộ ghi đang tắt"
+    : round?.running ? "Đang kiểm tra lần lượt các kênh đã lưu"
+    : round?.nextAt ? "Kiểm tra các kênh đã lưu. Tự kiểm tra lúc " + localTime(round.nextAt)
+    : "Kiểm tra các kênh đã lưu";
 }
+// Errors stay next to the button; refresh() resets the shared warning line.
+$("checkLive").onclick = async () => {
+  $("checkLive").disabled = true;
+  $("checkLiveError").textContent = "";
+  try {
+    await api("/check-live", true, {});
+  } catch (err) {
+    $("checkLiveError").textContent = err.message || "Không bắt đầu kiểm tra được.";
+  }
+  await refresh();
+};
 $("manageChannels").onclick = () => {
-  openBox("Quản lý kênh", $("channelTemplate").innerHTML);
-  $("heading").insertAdjacentHTML("afterbegin", icon("bookmark"));
+  openBox("Thêm kênh", $("channelTemplate").innerHTML);
+  $("heading").insertAdjacentHTML("afterbegin", icon("bookmark-plus"));
   icons();
   const input = $("newChannels");
   const message = $("channelMessage");
   function notify(text, error = false) {
     message.textContent = text;
     message.classList.toggle("error", error);
-  }
-  function persist(saved, text) {
-    try {
-      localStorage.setItem("savedChannels", JSON.stringify([...saved]));
-    } catch {
-      notify("Không thể lưu danh sách trên trình duyệt này.", true);
-      return false;
-    }
-    notify(text);
-    library();
-    return true;
   }
   input.oninput = () => notify("");
   $("channelForm").onsubmit = (e) => {
@@ -1757,28 +2236,83 @@ $("manageChannels").onclick = () => {
       return;
     }
     const saved = savedChannels();
-    const before = saved.size;
-    for (const key of selected.keys()) saved.add(key);
-    const count = saved.size - before;
-    if (!count) return notify("Các kênh này đã được lưu.");
-    if (persist(saved, `Đã lưu thêm ${count} kênh.`)) input.value = "";
+    const added = [...selected.keys()].filter((key) => !saved.has(key));
+    if (!added.length) return notify("Các kênh này đã được lưu.");
+    updateSaved({ add: added })
+      .catch((err) => notify(err.message || "Không lưu được danh sách kênh.", true));
+    notify(`Đã lưu thêm ${added.length} kênh.`);
+    input.value = "";
+    library();
   };
-  $("channelLists").onclick = (e) => {
-    const { save, forget, pin } = e.target.closest("button")?.dataset || {};
-    if (pin) return togglePin(pin, $("channelLists"));
-    if (!save && !forget) return;
-    const saved = savedChannels();
-    if (save) saved.add(save);
-    else saved.delete(forget);
-    persist(saved, save ? "Đã lưu @" + save : "Đã bỏ lưu @" + forget);
-  };
-  renderChannelLists();
 };
-$("bookmarks").onclick = async (event) => {
+for (const field of ["channelLookup", "channelScope", "channelSort"])
+  $(field).addEventListener("input", () => {
+    library();
+    saveRoute();
+  });
+$("channelStatus").onclick = (event) => {
+  const value = event.target.closest("[data-state]")?.dataset.state;
+  if (!value) return;
+  channelState = value;
+  library();
+  saveRoute();
+};
+$("library").onclick = async (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
-  const { configure, timer, cancel, auto, start, pin } = button.dataset;
+  const { configure, timer, cancel, auto, start, pin, labels, sessions, save, forget, tag, open, stop } = button.dataset;
+  if (open) return selectSession(open);
+  if (stop) return confirmStop(stop);
   if (pin) return togglePin(pin, $("favoriteGrid"));
+  if (labels) return openLabels(labels, button.dataset.focus);
+  const filter = button.dataset;
+  if (tag !== undefined || "untagged" in filter || "cleartags" in filter || filter.match || "more" in filter
+    || button.id === "clearChannelFilters") {
+    if (tag) {
+      const key = tagKey(tag);
+      if (!channelTags.delete(key)) channelTags.add(key);
+      untagged = false;
+    }
+    if ("untagged" in filter) {
+      untagged = !untagged;
+      channelTags.clear();
+    }
+    if ("cleartags" in filter) {
+      untagged = false;
+      channelTags.clear();
+    }
+    if (filter.match) tagMatch = filter.match;
+    if ("more" in filter) tagsExpanded = !tagsExpanded;
+    if (button.id === "clearChannelFilters") {
+      untagged = false;
+      channelTags.clear();
+      channelState = "all";
+      $("channelLookup").value = "";
+    }
+    library();
+    saveRoute();
+    // Re-rendering replaces the chips; keep keyboard focus on the same control.
+    const same = tag ? `#tagFilter [data-tag="${CSS.escape(tag)}"]`
+      : "untagged" in filter ? "#tagFilter [data-untagged]"
+      : filter.match ? `#tagFilter [data-match="${filter.match}"]`
+      : "more" in filter ? "#tagFilter [data-more]" : "#channelLookup";
+    if (button.closest("#tagFilter")) ($(button.id) || document.querySelector(same))?.focus();
+    return;
+  }
+  if (sessions) {
+    channelFilter = sessions;
+    $("lookup").value = "";
+    $("kind").value = "all";
+    return showPage("recordings");
+  }
+  if (save || forget) {
+    updateSaved(save ? { add: [save] } : { remove: [forget] }).catch((err) => {
+      $("warning").textContent = err.message || "Không lưu được danh sách kênh.";
+    });
+    library();
+    $("favoriteGrid").querySelector(`[data-key="${save || forget}"] .saveChannel`)?.focus();
+    return;
+  }
   if (configure) {
     const active = state.active.find((id) => name(id).toLowerCase() === configure);
     if (active) {
@@ -1823,26 +2357,21 @@ function channelNav() {
     users.set(user, (users.get(user) || 0) + 1);
   }
   renderFavorites(users);
-  renderChannelLists();
   if (!users.has(channelFilter)) channelFilter = "";
   const html = [["", state.sessions.length], ...users]
-    .map(
-      ([user, n]) =>
-        `<button data-user="${user}" class="${channelFilter === user ? "chosen" : ""}">${user ? ownerAvatar(user) : icon("layout-grid")}<span>${user ? ownerLabel(user) : "Tất cả kênh"}</span><small>${n}</small></button>`,
-    )
+    .map(([user, n]) => `<option value="${user}">${user ? "@" + user + (displayName(user) ? " · " + esc(displayName(user)) : "") : "Tất cả kênh"} (${n})</option>`)
     .join("");
-  if ($("users").dataset.key !== html) {
-    $("users").dataset.key = html;
-    $("users").innerHTML = html;
+  const pick = $("channelPick");
+  if (pick.dataset.key !== html) {
+    pick.dataset.key = html;
+    pick.innerHTML = html;
   }
+  pick.value = channelFilter;
 }
-$("users").onclick = (e) => {
-  const b = e.target.closest("[data-user]");
-  if (!b) return;
-  channelFilter = b.dataset.user;
-  $("lookup").value = "";
-  $("kind").value = "all";
-  showLibrary();
+$("channelPick").onchange = () => {
+  channelFilter = $("channelPick").value;
+  library();
+  saveRoute();
 };
 function localTime(ms) {
   return new Date(ms).toLocaleString("vi-VN", {
@@ -1867,9 +2396,7 @@ function library() {
     (s) => !channelFilter || name(s.id).toLowerCase() === channelFilter,
   );
   const past = list.filter((s) => !state.active.includes(s.id));
-  $("libraryName").textContent = channelFilter
-    ? "@" + channelFilter
-    : "Phiên live";
+  $("libraryName").textContent = "Đã ghi";
   $("overview").innerHTML = [
     ["radio", "Phiên live", list.length],
     ["layers", "Lần ghi", list.reduce((n, s) => n + sourcesOf(s).length, 0)],
@@ -1917,27 +2444,72 @@ function library() {
 }
 let lastHistory = "";
 $("lookup").oninput = $("kind").onchange = $("order").onchange = library;
-$("library").onclick = (e) => {
+$("recordingsPage").onclick = (e) => {
   const b = e.target.closest("button");
   if (b?.dataset.open) selectSession(b.dataset.open);
   if (b?.dataset.remove) removeSessions([b.dataset.remove]);
   if (b?.dataset.stop) confirmStop(b.dataset.stop);
 };
-$("sample").onclick = () => selectSession(demo);
+$("sample").onclick = $("railSample").onclick = () => selectSession(demo);
+
+// Review rail: every session stays one click away while reviewing.
+function railItem(s) {
+  const user = name(s.id);
+  const live = state.active.includes(s.id);
+  const label = displayName(user);
+  const current = switching ? railTarget : id;
+  return `<button data-rail="${s.id}" ${s.id === current ? 'aria-current="page"' : ""}
+    title="${attr((label ? label + " · " : "") + "@" + user + " · " + stamp(s))}">
+    ${ownerAvatar(user)}
+    <span class="railText"><span>${label ? esc(label) : "@" + esc(user)}</span>
+      <small>${live ? '<i class="liveDot"></i>' : ""}${s.started ? localTime(s.started) : "—"} · ${time(s.ms)}</small></span>
+  </button>`;
+}
+function renderRail() {
+  if ($("panel").hidden) return;
+  const q = $("railSearch").value.trim().toLowerCase().replace(/^@/, "");
+  const match = (s) => !q || name(s.id).toLowerCase().includes(q) ||
+    displayName(name(s.id)).toLowerCase().includes(q) || s.roomId?.includes(q);
+  const live = state.sessions.filter((s) => state.active.includes(s.id) && match(s));
+  const past = state.sessions.filter((s) => !state.active.includes(s.id) && match(s));
+  for (const [el, rows] of [[$("railLive"), live], [$("railPast"), past]]) {
+    const html = rows.map(railItem).join("");
+    if (el.dataset.key !== html) {
+      el.dataset.key = html;
+      el.innerHTML = html;
+    }
+  }
+  $("railLiveHead").hidden = $("railLive").hidden = !live.length;
+  $("railCount").textContent = past.length;
+  $("railEmpty").hidden = !!(live.length || past.length);
+  $("railSample").setAttribute("aria-current", (switching ? railTarget : id) === demo ? "page" : "false");
+}
+$("railSearch").oninput = renderRail;
+$("sessionRail").onclick = (event) => {
+  const key = event.target.closest("[data-rail]")?.dataset.rail;
+  if (key) selectSession(key);
+};
 let switching = false;
+let railTarget;
+const pages = { channels: "library", recordings: "recordingsPage", settings: "settingsPage" };
+const tabs = { channels: "archive", recordings: "recordingsTab", settings: "settingsTab" };
+const listing = () => !$("library").hidden || !$("recordingsPage").hidden;
+let listPage = "channels";
 function showLoadingDesk(k) {
-  $("settingsPage").hidden = true;
-  $("settingsTab").classList.remove("on");
-  $("library").hidden = true;
+  for (const page of Object.keys(pages)) {
+    $(pages[page]).hidden = true;
+    $(tabs[page]).classList.remove("on");
+  }
+  railTarget = k;
   $("panel").hidden = false;
   $("panel").setAttribute("aria-busy", "true");
   $("loadingChannel").textContent = "@" + name(k);
   document.title = "@" + name(k) + " · LiveRecorder";
   $("loadingDesk").hidden = false;
-  $("archive").classList.remove("on");
   $("dash").classList.add("on");
   $("warning").textContent = "";
   document.body.classList.add("reviewing");
+  renderRail();
   window.scrollTo(0, 0);
   icons();
 }
@@ -1946,12 +2518,18 @@ function hideLoadingDesk() {
   $("loadingDesk").hidden = true;
 }
 function showLibrary() {
-  showPage(false);
+  showPage(listPage);
 }
 $("settingsTab").onclick = () => {
-  if ($("settingsPage").hidden) showPage(true);
+  if ($("settingsPage").hidden) showPage("settings");
 };
-function showPage(settings) {
+$("recordingsTab").onclick = () => {
+  if ($("recordingsPage").hidden) showPage("recordings");
+};
+function showPage(page) {
+  if (!Object.hasOwn(pages, page)) page = "channels";
+  const settings = page === "settings";
+  if (!settings) listPage = page;
   hideLoadingDesk();
   loadedParts.clear();
   pendingSeek = null;
@@ -1968,11 +2546,11 @@ function showPage(settings) {
     playingId = null;
   }
   document.body.classList.remove("reviewing");
-  $("library").hidden = settings;
-  $("settingsPage").hidden = !settings;
+  for (const name of Object.keys(pages)) {
+    $(pages[name]).hidden = name !== page;
+    $(tabs[name]).classList.toggle("on", name === page);
+  }
   $("panel").hidden = true;
-  $("archive").classList.toggle("on", !settings);
-  $("settingsTab").classList.toggle("on", settings);
   $("dash").classList.remove("on");
   if (settings) {
     $("minutes").value = segmentMinutes;
@@ -1985,7 +2563,10 @@ function showPage(settings) {
     displayChecks();
     window.scrollTo(0, 0);
     icons();
-  } else library();
+  } else {
+    library();
+    window.scrollTo(0, 0);
+  }
   saveRoute(true);
 }
 async function selectSession(k, params = null) {
@@ -2039,9 +2620,9 @@ async function selectSession(k, params = null) {
     $("warning").textContent = "";
     if (!switching || id !== k) return;
     switching = false;
-    $("library").hidden = true;
     $("panel").hidden = false;
     document.body.classList.add("reviewing");
+    renderRail();
     drawTimeline();
     saveRoute();
     window.scrollTo(0, 0);
@@ -2051,7 +2632,7 @@ async function selectSession(k, params = null) {
     showLibrary();
   }
 }
-$("archive").onclick = showLibrary;
+$("archive").onclick = () => showPage("channels");
 $("dash").onclick = () =>
   selectSession(
     id || state.active[0] || state.sessions.find((s) => s.size)?.id || demo,
@@ -2141,10 +2722,11 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   const quickChannels = $("quickChannels");
   function renderChannels() {
     const choices = [...channels].map(([key, channel]) => {
-      const busy = active.has(key) || modes.has(key);
+      // A recording channel can still get an auto or timer plan for later.
+      const busy = modes.has(key) || (active.has(key) && form.elements.when.value === "now");
       const label = active.has(key) ? "Đang ghi"
         : modes.get(key) === "auto" ? "Tự động" : "Có lịch";
-      return `<button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>${pins.has(key) ? icon("pin") : ""}<span class="accountName">${channelChoiceLabel(channel)}</span>${busy ? `<span class="channelStatus">${label}</span>` : ""}</button>`;
+      return `<button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>${pins.has(key) ? icon("pin") : ""}<span class="accountName">${channelChoiceLabel(channel)}</span>${active.has(key) || modes.has(key) ? `<span class="channelStatus">${label}</span>` : ""}</button>`;
     }).join("");
     quickChannels.innerHTML = choices
       ? `<div class="channelChoices">${choices}</div><p role="status" hidden>Không có kênh phù hợp trong danh sách.</p>`
@@ -2212,6 +2794,10 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   };
   function timing() {
     const mode = form.elements.when.value;
+    if (!plan && quickChannels.childElementCount) {
+      renderChannels();
+      updateSelection();
+    }
     $("startField").hidden = $("startAt").disabled = mode !== "timer";
     $("endField").hidden = $("endAt").disabled = !$("limitTime").checked;
     submit.querySelector("span").textContent = plan ? "Lưu cấu hình" : {
@@ -2306,9 +2892,12 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
 let tick = 0;
 async function refresh() {
   const token = ++tick;
+  const edits = savedEdits;
   try {
     const prev = state;
     const next = await api("/sessions");
+    // A list saved while this request was in flight is newer than its answer.
+    if (edits !== savedEdits || savedPending) next.savedChannels = state.savedChannels;
     if (token !== tick) return;
     if (next.lives) {
       next.sessions = next.lives;
@@ -2346,10 +2935,23 @@ async function refresh() {
       }
       if (token !== tick) return;
     }
+    if (next.savedChannels === null) {
+      savedImport ??= importSavedChannels().finally(() => (savedImport = undefined));
+      try {
+        next.savedChannels = await savedImport;
+      } catch {
+        next.savedChannels = [...channelSet("savedChannels")];
+        importWarning ||= "Chưa chuyển được danh sách kênh đã lưu lên máy chủ.";
+      }
+      if (token !== tick) return;
+    }
     applyDefaults(next.recordingSettings?.defaults);
+    // Keep labels being saved instead of flashing back to the stored version.
+    if (noteSaves) next.channelNotes = prev.channelNotes;
     state = next;
     updateStorage();
     $("checksOffline").hidden = state.recorderOnline !== false;
+    updateCheckLive();
     if (!switching) $("warning").textContent = importWarning;
     $("recorderNotice").hidden = state.recorderOnline !== false;
     $("status").classList.toggle("offline", state.recorderOnline === false);
@@ -2359,9 +2961,10 @@ async function refresh() {
         : state.active.length
           ? state.active.length + " đang ghi"
           : "Sẵn sàng";
-    if (!$("library").hidden) {
+    if (listing()) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
-    } else if (
+    } else renderRail();
+    if (
       !$("panel").hidden && id &&
       !switching &&
       (state.active.includes(id) ||
@@ -3594,8 +4197,17 @@ function saveRoute(push = false) {
   put("q", $("lookup").value);
   put("kind", $("kind").value, "all");
   put("order", $("order").value, "new");
+  put("cq", $("channelLookup").value);
+  put("cstate", channelState, "all");
+  put("scope", $("channelScope").value, "saved");
+  put("csort", $("channelSort").value, "default");
+  for (const key of channelTags) params.append("tag", key);
+  if (untagged) params.set("untagged", "1");
+  if (channelTags.size > 1) put("tagmatch", tagMatch, "any");
   const settings = !$("settingsPage").hidden;
+  const recordings = !$("recordingsPage").hidden;
   if (settings) params.set("page", "settings");
+  if (recordings) params.set("page", "recordings");
   const reviewing = !$("panel").hidden && id;
   if (reviewing) {
     params.set("live", id);
@@ -3616,7 +4228,7 @@ function saveRoute(push = false) {
     }
   }
   document.title =
-    (settings ? "Cài đặt" : reviewing ? "@" + name(id) : "Thư viện") + " · LiveRecorder";
+    (settings ? "Cài đặt" : reviewing ? "@" + name(id) : recordings ? "Đã ghi" : "Kênh") + " · LiveRecorder";
   const url = location.pathname + (params.size ? "?" + params : "");
   if (url !== location.pathname + location.search)
     window.history[push ? "pushState" : "replaceState"](null, "", url);
@@ -3635,6 +4247,16 @@ async function restoreRoute() {
   channelFilter = params.get("user") || "";
   $("lookup").value = params.get("q") || "";
   for (const field of ["kind", "order"]) readSelect(field, params);
+  $("channelLookup").value = params.get("cq") || "";
+  channelState = Object.hasOwn(channelStates, params.get("cstate")) ? params.get("cstate") : "all";
+  channelTags.clear();
+  for (const key of params.getAll("tag")) if (key) channelTags.add(key);
+  untagged = params.get("untagged") === "1" && !channelTags.size;
+  tagMatch = params.get("tagmatch") === "all" ? "all" : "any";
+  $("channelScope").value = params.get("scope") || "saved";
+  $("channelSort").value = params.get("csort") || "default";
+  for (const field of ["channelScope", "channelSort"])
+    if ($(field).selectedIndex === -1) $(field).selectedIndex = 0;
   const key = params.get("live");
   const target =
     key === demo
@@ -3670,7 +4292,7 @@ async function restoreRoute() {
     }
     if (params.has("period")) changePeriod(params.get("period"));
   } else {
-    showPage(params.get("page") === "settings");
+    showPage(params.get("page") || "channels");
     if (key)
       $("warning").textContent = "Không tìm thấy phiên. Kiểm tra ổ lưu trữ.";
   }

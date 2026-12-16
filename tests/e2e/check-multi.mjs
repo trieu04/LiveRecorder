@@ -33,7 +33,7 @@ await writeFile(
   join(root, "src/probe.js"),
   `
   export async function accountProfile(name) { return { nickname: "Tên " + name }; }
-  export async function isLive(name) { return name !== "offline"; }
+  export async function liveNow(name) { return name !== "offline"; }
 `,
 );
 const startServer = () =>
@@ -96,11 +96,17 @@ try {
   assert.equal((await (await fetch(url + "/sessions")).json()).active.length, 0);
   await p.fill("#accounts", "@test1");
   await p.click("form button[type=submit]");
-  await p.waitForSelector(".channel .live");
+  await p.waitForSelector(".channel time.live");
+  // A manual recording can queue an auto plan for the next LIVE.
+  await p.click("#favoriteGrid [data-auto=test1]");
+  await p.waitForSelector("#favoriteGrid [data-cancel=test1]");
+  assert.equal(await p.locator("#favoriteGrid .channel [data-stop]").count(), 1);
+  await p.click("#favoriteGrid [data-cancel=test1]");
+  await p.waitForSelector("#favoriteGrid [data-auto=test1]");
   await p.click("#record");
   await p.fill("#accounts", "@test2");
   await p.click("form button[type=submit]");
-  await p.locator(".channel .live").nth(1).waitFor();
+  await p.locator(".channel time.live").nth(1).waitFor();
   assert.equal(await p.locator(".channel").count(), 2);
   server.kill("SIGINT");
   await once(server, "close");
@@ -123,7 +129,7 @@ try {
     .locator(".end")
     .click();
   await p.click("dialog .stop");
-  await p.waitForSelector("#history .saved");
+  await p.waitForSelector("#history .saved", { state: "attached" });
   assert.equal(await p.locator(".channel").count(), 1);
   assert.match(await p.locator(".channel").innerText(), /test2/);
   await p.click("#record");
@@ -154,6 +160,7 @@ try {
   await p.click("[data-channel=test1]");
   assert.equal(await p.inputValue("#accounts"), "@test1");
   await p.click("#closeDialog");
+  await p.click("#recordingsTab");
   await p.click(".replay");
   await p.waitForSelector("#choose:not(:empty)");
   assert.match(await p.locator("#choose").innerText(), /test1/);
@@ -198,7 +205,7 @@ try {
   await p.click("#storage");
   await p.click("#applyStorage");
   await p.waitForSelector("dialog", { state: "hidden" });
-  await p.click("#archive");
+  await p.click("#recordingsTab");
   await p.click(".trash");
   await p.click("#cancelErase");
   await p.check("#all");
@@ -226,14 +233,16 @@ try {
   assert.equal(await p.inputValue("#previewMinutes"), "10");
   await p.fill("#previewMinutes", "7");
   await p.click("form button[type=submit]");
+  await p.click("#archive");
   const stats = p.locator(".channel").filter({ hasText: "@stats" });
-  await stats.locator(".live").waitFor();
+  await stats.locator("time.live").waitFor();
   const cfg = (await (await fetch(url + "/sessions")).json()).recordingConfigs;
   assert.equal(Object.values(cfg).find(c => c.quality === "none").previewMinutes, 7);
   assert.match(await stats.innerText(), /Mây <live>/);
   await stats.locator(".end").click();
   await p.click("dialog .stop");
-  await p.waitForSelector("#history .saved");
+  await p.waitForSelector("#history .saved", { state: "attached" });
+  await p.click("#recordingsTab");
   await p.click(".replay");
   await p.waitForFunction(() =>
     document.querySelector("#choose").textContent.includes("@stats"),
@@ -245,14 +254,25 @@ try {
   assert.equal(await p.locator("#recordForm").count(), 0);
   await p.fill("#newChannels", "@offline, @quick, @Quick");
   await p.click("#saveChannels");
-  assert.equal(await p.locator("#channelLists [data-forget]").count(), 2);
-  await p.click("[data-forget=quick]");
+  await p.click("#closeDialog");
+  assert.equal(await p.locator("#favoriteGrid [data-forget]").count(), 2);
+  await p.click("#favoriteGrid [data-forget=quick]");
   assert.equal(await p.innerText("#favoriteCount"), "2");
+  await p.click("#manageChannels");
   await p.fill("#newChannels", "@quick");
   await p.click("#saveChannels");
   await p.click("#closeDialog");
   await p.reload();
   await p.waitForSelector(".channel");
+  // A new saved channel is checked at once; the red ring means LIVE only.
+  await p.waitForSelector('#favoriteGrid [data-key="quick"] .owner.onAir', { timeout: 15000 });
+  assert.equal(await p.locator('#favoriteGrid [data-key="offline"] .owner.onAir').count(), 0);
+  assert.equal(await p.locator('#favoriteGrid [data-key="quick"] .recordTime').count(), 0);
+  await p.click("#checkLive");
+  await p.waitForFunction(() => {
+    const button = document.querySelector("#checkLive");
+    return !button.disabled && button.textContent.includes("Kiểm tra LIVE");
+  }, null, { timeout: 30000 });
   await p.click("#record");
   assert.equal(await p.locator("#saveChannels").count(), 0);
   await p.locator("[data-channel=offline]").getByText("Tên offline").waitFor();
@@ -289,7 +309,7 @@ try {
   const timerCard = p.locator("#favoriteGrid article:has([data-cancel=offline])");
   await timerCard.waitFor();
   assert.equal(await p.locator("#favoriteGrid article").count(), 3);
-  assert.match(await timerCard.innerText(), /Hẹn giờ.*Từ .*10:00/s);
+  assert.match(await timerCard.innerText(), /Hẹn giờ từ .*10:00/);
   assert.match(await timerCard.innerText(), /Đến .*11:00/);
   assert.equal(await timerCard.locator("[data-start]").count(), 0);
   await p.click("[data-cancel=offline]");
@@ -330,7 +350,7 @@ try {
   const online = p.locator("#favoriteGrid article:has([data-cancel=online])");
   assert.match(await online.innerText(), /Tự động/);
   const listingNow = async () => (await fetch(url + "/sessions")).json();
-  await online.getByText("Đang ghi", { exact: true }).waitFor();
+  await online.locator("time.live").waitFor();
   // Both auto plans get their first check inside the default 60-second gap.
   const autoPlans = (await listingNow()).plans;
   const checkedAt = (name) => autoPlans.find((plan) => plan.name === name).lastCheck;
@@ -355,12 +375,10 @@ try {
   assert.equal(await firstPin.getAttribute("data-pin"), "offline");
   assert.equal(await online.locator("[data-pin]").getAttribute("aria-pressed"), "false");
   const activeId = (await listingNow()).active.find((id) => id.startsWith("online-"));
-  await p.click("#manageChannels");
-  await p.click("#channelLists [data-pin=online]");
-  await p.click("[data-save=online]");
+  await p.click("#favoriteGrid [data-pin=online]");
+  await p.click("#favoriteGrid [data-save=online]");
   assert.equal(await p.innerText("#favoriteCount"), "4");
   assert.equal(await firstPin.getAttribute("data-pin"), "online");
-  await p.click("#closeDialog");
   await p.click("#favoriteGrid [data-configure=online]");
   assert.ok(await p.isChecked('input[value="auto"]'));
   assert.equal(await p.locator("#recordForm :is(input, select, button):enabled").count(), 0);
@@ -441,7 +459,7 @@ try {
   const quick = p.locator('#favoriteGrid [data-key="quick"]');
   const beforeStart = await quick.elementHandle();
   await quick.locator("[data-start=quick]").click();
-  await quick.locator(".live").waitFor();
+  await quick.locator("time.live").waitFor();
   assert.equal(await beforeStart.evaluate((card) => card.isConnected), true);
   assert.equal(await quick.count(), 1);
   assert.equal(await quick.locator(".end").count(), 1);

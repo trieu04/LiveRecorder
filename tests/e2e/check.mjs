@@ -5,12 +5,12 @@ try {
   p.setDefaultTimeout(3000);
   p.on("pageerror", console.error);
   await p.goto("http://127.0.0.1:7450");
-  await p.click("#archive");
-  await p.locator("#sample").last().click();
+  await p.click("#recordingsTab");
+  await p.locator("#sample").click();
   await p.waitForSelector(".row");
   await p.selectOption("#filter", "gift");
-  await p.click("#archive");
-  await p.locator("#sample").last().click();
+  await p.click("#recordingsTab");
+  await p.locator("#sample").click();
   await p.click("#record");
   await p.fill("#accounts", "bad name");
   await p.click("form button[type=submit]");

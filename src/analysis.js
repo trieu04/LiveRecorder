@@ -36,6 +36,36 @@ function counter(value) {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+// Time-weighted mean viewers. Each sample counts until the next one; gaps while
+// disconnected (null) do not count. Returns the mean and the weighted duration.
+export function viewerAverage(samples) {
+  let sum = 0, weight = 0, plain = 0, count = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const { ms, viewers } = samples[i];
+    if (viewers == null || !Number.isFinite(viewers)) continue;
+    plain += viewers;
+    count++;
+    const next = samples[i + 1];
+    const span = next ? next.ms - ms : 0;
+    if (span > 0) {
+      sum += viewers * span;
+      weight += span;
+    }
+  }
+  if (!count) return { averageViewers: null, viewerMs: 0 };
+  return weight
+    ? { averageViewers: Math.round(sum / weight), viewerMs: weight }
+    : { averageViewers: Math.round(plain / count), viewerMs: 0 };
+}
+
+export function statsAverage(csv) {
+  const samples = csv.trim().split("\n").slice(1).map((line) => {
+    const [, ms, viewers] = line.split(",");
+    return { ms: Number(ms), viewers: viewers === "" ? null : Number(viewers) };
+  }).filter((s) => Number.isFinite(s.ms));
+  return viewerAverage(samples);
+}
+
 export function journal(dir, quality) {
   const start = Date.now();
   let connected = false;
@@ -121,6 +151,7 @@ export async function analyze(dir) {
     lastHeartsAt = null,
     videoStartedAt = null;
   const stats = ["at,ms,viewers,totalHearts"];
+  const samples = [];
   for await (const line of rows) {
     const e = JSON.parse(line);
     if (e.type === "connected") initialZero = e.hearts === 0;
@@ -140,8 +171,10 @@ export async function analyze(dir) {
       ["connected", "roomUser", "like", "disconnected", "sample"].includes(
         e.type,
       )
-    )
+    ) {
       stats.push([at, e.ms, e.viewers, e.hearts].join(","));
+      samples.push({ ms: e.ms, viewers: e.viewers ?? null });
+    }
     const minute =
       Math.floor(instant / 60000) - Math.floor((start ?? 0) / 60000);
     const minuteAt =
@@ -222,6 +255,7 @@ export async function analyze(dir) {
       (p, m) => (m.peakViewers == null ? p : Math.max(p ?? 0, m.peakViewers)),
       null,
     ),
+    ...viewerAverage(samples),
     lastTotalHearts:
       values.findLast((m) => m.lastTotalHearts != null)?.lastTotalHearts ??
       null,

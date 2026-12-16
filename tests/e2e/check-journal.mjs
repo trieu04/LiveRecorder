@@ -52,6 +52,7 @@ try {
     }),
   );
   await page.goto("http://127.0.0.1:7450");
+  await page.click("#recordingsTab");
   for (const { id, quality } of sessions) {
     await page.setViewportSize({
       width: quality === "audio" ? 390 : 1280,
@@ -103,7 +104,7 @@ try {
     assert.ok(
       await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     );
-    await page.click("#archive");
+    await page.click("#recordingsTab");
   }
   // A past video remains playable, but it does not determine the card icon.
   const lives = ["live", "planned", "recent"].map((name) => {
@@ -121,6 +122,7 @@ try {
     route.fulfill({ json: { lives, plans, storage: { disk: "", options: [] } } }),
   );
   await page.reload();
+  await page.click("#archive");
   for (const [name, symbol] of [
     ["live", "file-text"], ["planned", "headphones"], ["new", "video"],
   ]) {

@@ -60,7 +60,8 @@ try {
     return route.fulfill({ json: { track: saved[start] } });
   });
   await page.goto("http://127.0.0.1:7450");
-  await page.locator("[data-open]").first().click();
+  await page.click("#recordingsTab");
+  await page.locator("#history [data-open]").first().click();
   await page.click("#musicButton");
   await page.waitForSelector("#music");
   async function setVideo(duration, currentTime = 0) {

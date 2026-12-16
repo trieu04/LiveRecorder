@@ -110,6 +110,7 @@ try {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.goto("http://127.0.0.1:17464");
+  await p.click("#recordingsTab");
   await p.waitForSelector(".session");
   assert.equal(await p.locator(".session").count(), 1);
   assert.match(await p.innerText(".session"), /Đã nối 3 lần ghi/);
@@ -121,7 +122,7 @@ try {
   await p.reload();
   await p.waitForSelector("#settingsPage");
   assert.equal(await p.inputValue("#minutes"), "1");
-  await p.click("#archive");
+  await p.click("#recordingsTab");
   await p.selectOption("#kind", "joined");
   let unlock;
   const wait = new Promise((resolve) => (unlock = resolve));
@@ -131,7 +132,7 @@ try {
   });
   await p.click(".replay");
   await p.waitForSelector("#panel #loadingDesk");
-  assert.ok(await p.isHidden("#library"));
+  assert.ok(await p.isHidden("#recordingsPage"));
   unlock();
   await p.waitForFunction(
     () => document.querySelector("video").readyState >= 2,
@@ -348,7 +349,7 @@ try {
   await p.click("#closeDialog");
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.body.scrollWidth), 390);
-  await p.click("#archive");
+  await p.click("#recordingsTab");
   await p.click(".trash");
   assert.equal(await p.locator(".eraseList p").count(), 3);
   await p.click("#cancelErase");
@@ -367,7 +368,7 @@ try {
       at: new Date(Date.UTC(2026, 11, 14, 9, 59, 50) + r.ms).toISOString(),
     })).join("\n") + "\n",
   );
-  await p.goto("http://127.0.0.1:17464");
+  await p.goto("http://127.0.0.1:17464/?page=recordings");
   await p.waitForSelector(".session");
   assert.equal(await p.locator(".session").count(), 1);
   assert.match(await p.innerText(".session"), /Đã nối 4 lần ghi/);

@@ -14,9 +14,17 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
+import { readSavedChannels } from "./saved-channels.js";
 import { recordingRoot } from "./storage.js";
 
 const base = fileURLToPath(new URL("../", import.meta.url));
+// Saved channels are checked in rounds: on request, or every 15-20 minutes so
+// badges never get too old. An open or background page costs no requests.
+const roundEvery = [15 * 60 * 1000, 20 * 60 * 1000];
+const roundGap = 3000;
+const roundJitter = 1000;
+// A channel checked this recently, e.g. by its auto plan, is not asked again.
+const recentCheck = 60 * 1000;
 const socket = ".recorder/control.sock";
 const file = ".recorder/plans.json";
 
@@ -69,6 +77,11 @@ async function runManager() {
   process.chdir(base);
   mkdirSync(".recorder", { recursive: true, mode: 0o700 });
   const checks = new LiveChecks(readChecks());
+  // LIVE state is separate from recording: one answer per channel, shared by
+  // auto plans and saved channels, so a channel never costs two requests.
+  const lives = new Map();
+  let round = null;
+  let nextRound = 0;
   let pendingChecks = 0;
   let stopping = false;
   // A full disk must not crash the manager or leave a rejected schedule running.
@@ -129,6 +142,8 @@ async function runManager() {
     child.once("close", (code) => {
       if (code !== 0) interrupted.add(id);
       jobs.delete(key);
+      // The recording knew the room was on air; after it, the state is unknown.
+      lives.delete(key);
       console.log("Kết thúc @" + name);
       if (stopping && !jobs.size) shutdown();
       const plan = plans.get(key);
@@ -150,13 +165,15 @@ async function runManager() {
     pendingChecks++;
     plan.status = "checking";
     try {
-      const { isLive } = await import("./probe.js");
-      const live = await isLive(plan.config.name);
+      const { liveNow } = await import("./probe.js");
+      const live = await liveNow(plan.config.name);
+      lives.set(key, { live, checkedAt: Date.now() });
       const { end, mode } = plan.config;
       if (stopping || plans.get(key) !== plan || (end && Date.now() >= end))
         return;
       plan.status = "waiting";
-      if (live) {
+      // A plan added during a manual recording waits until that job ends.
+      if (live && !jobs.has(key)) {
         record(plan.config);
         if (mode === "timer") remove(key);
       }
@@ -172,11 +189,12 @@ async function runManager() {
     for (const [key, plan] of plans) {
       if (plan.config.end && now >= plan.config.end) remove(key);
     }
+    if (now >= nextRound) checkSaved();
     const next = !pendingChecks && checks.take(plans, jobs, now);
     if (next) {
       dirty = true;
       void probe(...next);
-    }
+    } else if (round && !pendingChecks && now >= round.nextAt) void probeSaved();
     if (dirty) {
       try {
         save();
@@ -194,9 +212,56 @@ async function runManager() {
     }
     if (!jobs.size && server.listening) server.close(() => process.exit(0));
   }
+  // Starts a round over all saved channels, or adds names to the running one.
+  function checkSaved(names) {
+    const now = Date.now();
+    let list = names;
+    if (!list) {
+      nextRound = now + roundEvery[0] + Math.random() * (roundEvery[1] - roundEvery[0]);
+      try {
+        list = readSavedChannels() ?? [];
+      } catch {
+        list = [];
+      }
+    }
+    const due = list.map((name) => name.toLowerCase()).filter((key) =>
+      !jobs.has(key) && !(now - (lives.get(key)?.checkedAt ?? -Infinity) < recentCheck));
+    if (!due.length) return;
+    round ??= { queue: [], total: 0, done: 0, nextAt: now };
+    for (const key of due)
+      if (!round.queue.includes(key)) {
+        round.queue.push(key);
+        round.total++;
+      }
+  }
+  async function probeSaved() {
+    const current = round;
+    const key = current.queue.shift();
+    pendingChecks++;
+    let wait = roundGap + (Math.random() * 2 - 1) * roundJitter;
+    try {
+      const { liveNow } = await import("./probe.js");
+      lives.set(key, { live: await liveNow(key), checkedAt: Date.now() });
+    } catch {
+      // Errors are often rate limits, so the rest of the round slows down.
+      wait = 30000;
+    } finally {
+      pendingChecks--;
+      current.done++;
+      current.nextAt = Date.now() + wait;
+      if (!current.queue.length && round === current) round = null;
+    }
+  }
   function handle(command, data) {
     if (command === "list")
       return {
+        lives: Object.fromEntries(lives),
+        liveRound: {
+          running: !!round,
+          done: round?.done ?? 0,
+          total: round?.total ?? 0,
+          nextAt: nextRound,
+        },
         online: !stopping,
         supportsAdaptive: true,
         checks: checks.settings,
@@ -208,6 +273,13 @@ async function runManager() {
         })),
       };
     if (stopping) return { error: "Bộ ghi đang dừng" };
+    if (command === "checkSaved") {
+      const names = Array.isArray(data?.names)
+        ? data.names.filter((name) => typeof name === "string" && /^\w[\w.]{0,63}$/.test(name))
+        : undefined;
+      checkSaved(names);
+      return {};
+    }
     if (command === "checks") {
       checks.settings = saveChecks(data);
       return checks.settings;
@@ -242,8 +314,8 @@ async function runManager() {
     }
     if (command !== "start") throw Error("Lệnh không hợp lệ");
     const key = data.name.toLowerCase();
-    if (jobs.has(key) || plans.has(key))
-      return { error: "Kênh này đang ghi hoặc đã có lịch" };
+    if (plans.has(key)) return { error: "Kênh này đã có lịch" };
+    if (jobs.has(key) && data.mode === "now") return { error: "Kênh này đang được ghi" };
     if (data.mode === "now") return record(data);
     // Only a newly enabled auto plan bypasses the shared queue.
     if (data.mode === "auto") data.lastCheck = Date.now();
@@ -254,7 +326,7 @@ async function runManager() {
       plans.delete(key);
       throw Error("Không lưu được lịch ghi");
     }
-    if (data.mode === "auto") {
+    if (data.mode === "auto" && !jobs.has(key)) {
       checks.started(data.lastCheck);
       void probe(key, plans.get(key));
     }

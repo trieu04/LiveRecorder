@@ -86,6 +86,12 @@ export function lives(items, jobs) {
     const audio = sources.findLast((s) => s.quality === "audio");
     const preview = [...sources].reverse().find((s) => s.thumb);
     const peaks = sources.map((s) => s.viewers).filter(Number.isFinite);
+    // Weight each recording's average by the time it observed viewers.
+    const averaged = sources.filter((s) => Number.isFinite(s.averageViewers));
+    const weight = averaged.reduce((n, s) => n + (s.viewerMs || 0), 0);
+    const averageViewers = !averaged.length ? null
+      : weight ? Math.round(averaged.reduce((n, s) => n + s.averageViewers * (s.viewerMs || 0), 0) / weight)
+      : Math.round(averaged.reduce((n, s) => n + s.averageViewers, 0) / averaged.length);
     return {
       ...first,
       sources,
@@ -101,6 +107,7 @@ export function lives(items, jobs) {
       thumb: preview?.thumb,
       thumbId: preview?.id,
       hearts: last.hearts,
+      averageViewers,
       viewers: active
         ? active.viewers
         : peaks.length

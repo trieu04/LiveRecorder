@@ -5,7 +5,9 @@ import { imageUrl, interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions, recordingBytes } from "./storage.js";
 import { createServer } from "node:http";
 import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
+import { readChannelNotes, saveChannelNote } from "./channel-notes.js";
 import { readChecks, saveChecks } from "./live-checks.js";
+import { readSavedChannels, updateSavedChannels } from "./saved-channels.js";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { parsePreviewMinutes, previewFrames } from "./previews.js";
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
+import { statsAverage } from "./analysis.js";
 const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
@@ -62,6 +65,14 @@ async function archivedOwner(dir, id) {
     avatar: imageUrl(owner?.profile?.avatarUrl),
     displayName: owner?.nickname?.trim(),
   };
+}
+
+// Older summaries predate the average. Derive it from stats.csv once per cache entry.
+async function viewerStats(dir, summary) {
+  if (summary && "averageViewers" in summary)
+    return { averageViewers: summary.averageViewers, viewerMs: summary.viewerMs ?? 0 };
+  const csv = await readFile(join(dir, "stats.csv"), "utf8").catch(() => "");
+  return csv ? statsAverage(csv) : { averageViewers: null, viewerMs: 0 };
 }
 
 async function describe(id, { dir, disk }, jobs, interrupted) {
@@ -131,6 +142,7 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
       (entries.includes("thumbnail.jpg") ? "thumbnail.jpg" : undefined),
     viewers: job ? last.viewers : summary?.peakViewers,
     hearts: job ? last.hearts : summary?.lastTotalHearts,
+    ...(job ? {} : await viewerStats(dir, summary)),
     status: job
       ? job.stopping
         ? "saving"
@@ -267,6 +279,42 @@ const server = createServer(async (req, res) => {
           return send({ error: err.code ? "Không lưu được cấu hình ghi." : err.message }, 400);
         }
       }
+      if (path === "/saved-channels") {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 64 * 1024) return send({ error: "Danh sách quá lớn." }, 413);
+        }
+        try {
+          const change = JSON.parse(body);
+          const savedChannels = updateSavedChannels(change);
+          // New channels get one check now instead of waiting for the next round.
+          if (change?.add?.length)
+            await requestManager("checkSaved", { names: change.add }).catch(() => {});
+          return send({ savedChannels });
+        } catch (err) {
+          return send({ error: err.code ? "Không lưu được danh sách kênh." : err.message }, 400);
+        }
+      }
+      if (path === "/check-live") {
+        const result = await requestManager("checkSaved");
+        return send(result, result.error ? 409 : 200);
+      }
+      if (path === "/channel-notes") {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 64 * 1024) return send({ error: "Ghi chú quá lớn." }, 413);
+        }
+        try {
+          const data = JSON.parse(body);
+          return send(saveChannelNote(data?.name, data));
+        } catch (err) {
+          return send({ error: err.code ? "Không lưu được nhãn và ghi chú." : err.message }, 400);
+        }
+      }
       if (path === "/music") {
         const id = url.searchParams.get("id");
         const start = parseStart(url.searchParams.get("start"));
@@ -365,9 +413,14 @@ const server = createServer(async (req, res) => {
           /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?(\w[\w.]{0,63})(?:\/live\/?(?:\?.*)?)?$/,
         )?.[1];
       const editing = path === "/updateAuto";
-      if ((!editing && path !== "/start") || !name)
-        return send({ error: "Tên tài khoản không hợp lệ" }, 400);
+      // Any other POST reaching here is an endpoint this server does not know,
+      // usually because the web server is older than the page.
+      if (!editing && path !== "/start")
+        return send({ error: "Máy chủ web chưa hỗ trợ thao tác này. Hãy khởi động lại pnpm run web." }, 404);
+      if (!name) return send({ error: "Tên tài khoản không hợp lệ" }, 400);
+      // Auto and timer plans may be queued while the channel is recording.
       if (
+        (editing || (url.searchParams.get("when") ?? "now") === "now") &&
         [...jobs.values()].some(
           (j) => j.name.toLowerCase() === name.toLowerCase(),
         )
@@ -447,6 +500,10 @@ const server = createServer(async (req, res) => {
         return send({
           ids,
           recordingSettings: readRecordingSettings(),
+          channelNotes: readChannelNotes(),
+          savedChannels: readSavedChannels(),
+          liveStatus: snapshot.lives ?? {},
+          liveRound: snapshot.liveRound,
           supportsQuality: true,
           supportsAdaptive: !!snapshot.supportsAdaptive,
           active: [...jobs.keys()],

@@ -44,7 +44,9 @@ test("Webcast v3 phân biệt total của roomUser và like, bỏ số 0 tạm k
   log("like", { count: 15, total: "4096" });
   log("roomUser", { total: "123" });
   log("like", { count: 2, total: "4098" });
+  const output = t.mock.method(console, "log", () => {});
   log("sample");
+  assert.equal(output.mock.callCount(), 0);
   const rows = readFileSync(join(dir, "events.jsonl"), "utf8")
     .trim()
     .split("\n")

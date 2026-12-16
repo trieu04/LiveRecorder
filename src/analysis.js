@@ -104,8 +104,6 @@ export function journal(dir, quality) {
       JSON.stringify(row, (_, v) => (typeof v === "bigint" ? String(v) : v)) +
         "\n",
     );
-    if (type === "sample")
-      console.log(row.at, "| xem", viewers ?? "?", "| tim", hearts ?? "?");
   };
 }
 

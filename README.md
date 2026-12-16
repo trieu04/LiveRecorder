@@ -96,7 +96,7 @@ Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ ph
 
 ## Quản lý nhiều phiên trên web
 
-- Trong **Ghi phiên mới**, nhập một tên kênh hoặc URL LIVE, hoặc chọn một kênh trong danh sách, với các kênh đã ghim ở đầu. Chọn kênh khác để thay thế kênh đang chọn. Để ghi thêm kênh cùng lúc, mở **Ghi phiên mới** lần nữa hoặc bấm **Ghi ngay** trên thẻ kênh đã lưu.
+- Trong **Ghi phiên mới**, gõ @username hoặc tên hiển thị để lọc danh sách ngay khi nhập. Bạn có thể gõ tiếng Việt không dấu. Các kênh đã ghim hiện ở đầu. Khi dán link trang cá nhân hoặc link LIVE có @username, ứng dụng tự tách @username khi bạn rời ô nhập hoặc gửi biểu mẫu. Chọn kênh khác để thay thế kênh đang chọn. Để ghi thêm kênh cùng lúc, mở **Ghi phiên mới** lần nữa hoặc bấm **Ghi ngay** trên thẻ kênh đã lưu.
 - Khi bắt đầu ghi, thẻ kênh cập nhật tại chỗ với ảnh xem trước, thời lượng, số người xem và lượt thích. Bấm ảnh để mở phiên. Sau khi ghi, thẻ kênh hiển thị phiên gần nhất. Mục **Đã ghi** giữ từng phiên để xem lại, chọn hoặc xóa. **Dừng** chỉ kết thúc kênh đã chọn.
 - Trong **Thư viện**, tìm theo tên kênh, lọc trạng thái hoặc sắp xếp theo ngày và thời lượng. Chọn **Xem lại** để mở trình phát và lịch sử tương tác. Thời lượng video dựa trên bản phát HLS khi có.
 - Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh.

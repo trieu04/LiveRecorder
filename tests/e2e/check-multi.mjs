@@ -123,8 +123,21 @@ try {
     await p.inputValue("#accounts"),
     "https://www.tiktok.com/@Test1/live",
   );
+  await p.locator("#accounts").blur();
+  assert.equal(await p.inputValue("#accounts"), "@Test1");
+  await p.fill("#accounts", "https://www.tiktok.com/@vh.maytrang.002?_r=1&_t=ZS-9CGf0BxitNZ");
+  await p.press("#accounts", "Tab");
+  assert.equal(await p.inputValue("#accounts"), "@vh.maytrang.002");
+  const invalidUrl = "https://example.org/@test1?x=1";
+  await p.fill("#accounts", invalidUrl);
+  await p.locator("#accounts").blur();
+  assert.equal(await p.inputValue("#accounts"), invalidUrl);
   assert.ok(await p.locator("[data-channel=test2]").isDisabled());
   await p.fill("#accounts", "@other");
+  assert.equal(await p.locator("[data-channel]:visible").count(), 0);
+  assert.ok(await p.isVisible("#quickChannels [role=status]"));
+  await p.fill("#accounts", "@TeSt1");
+  assert.ok(await p.isHidden("[data-channel=test2]"));
   await p.click("[data-channel=test1]");
   assert.equal(await p.inputValue("#accounts"), "@test1");
   await p.click("#closeDialog");
@@ -215,6 +228,11 @@ try {
   await p.click("#record");
   assert.equal(await p.locator("#saveChannels").count(), 0);
   await p.locator("[data-channel=offline]").getByText("Tên offline").waitFor();
+  assert.match(await p.innerText("[data-channel=offline]"), /^@offline\s*Tên offline/);
+  await p.fill("#accounts", "ten OFF");
+  assert.ok(await p.isVisible("[data-channel=offline]"));
+  assert.ok(await p.isHidden("[data-channel=quick]"));
+  await p.fill("#accounts", "");
   await p.click("[data-channel=quick]");
   await p.click("[data-channel=offline]");
   assert.equal(await p.locator('[data-channel][aria-pressed="true"]').count(), 1);

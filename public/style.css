@@ -430,7 +430,11 @@ time {
   margin: 5px 0 0 16px;
   font-weight: 600;
 }
+html:has(dialog:modal) {
+  overflow: hidden;
+}
 dialog {
+  overscroll-behavior: contain;
   border-radius: 18px;
   color: inherit;
   width: min(440px, 94%);
@@ -2421,7 +2425,6 @@ dialog:has(#recordForm, #channelManager) {
   max-height: 94dvh;
   padding: 0;
   box-shadow: 0 24px 90px #17113b38;
-  overscroll-behavior: contain;
   scroll-padding-bottom: 86px;
 }
 dialog:has(#recordForm, #channelManager)::backdrop {
@@ -2519,40 +2522,79 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   transform: translateY(-50%);
   pointer-events: none;
 }
-#quickChannels {
+#quickChannels:not(:empty) {
+  margin-top: 10px;
   max-height: 158px;
   overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.channelChoices,
+#quickChannels [role="status"] {
+  margin: 0;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.channelChoices button {
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 12px;
+  text-align: left;
+  font-size: 13px;
+  color: #454962;
+}
+.channelChoices button:not([hidden]) ~ button {
+  border-top: 1px solid var(--line);
+}
+.channelChoices .accountName {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.channelChoices .accountName > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channelChoices .accountName > span {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+#recordForm .accountName small {
+  font-weight: 400;
+  margin: 0;
+  line-height: 1.35;
+}
+.channelChoices .channelStatus {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.channelChoices button:disabled {
+  opacity: 1;
+  color: #626a81;
+  background: #f8f9fd;
+  cursor: not-allowed;
+}
+.channelChoices button:enabled:hover,
+.channelChoices button[aria-pressed="true"] {
+  color: var(--p);
+  background: #f2efff;
+}
+.channelChoices button:focus-visible {
+  outline-offset: -3px;
+}
+.channelChoices [aria-pressed="true"]::after {
+  content: "✓";
+}
 .timingFields {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin: 6px 0;
-}
-.channelChoices > div {
-  display: flex;
-  max-width: 100%;
-  color: #454962;
-  background: #f8f9fd;
-  border: 1px solid #dfe2ed;
-  border-radius: 10px;
-}
-.channelChoices > div:has([aria-pressed="true"]) {
-  color: var(--p);
-  border-color: var(--p);
-  background: #f2efff;
-}
-.channelChoices button {
-  width: auto;
-  min-width: 0;
-  min-height: 34px;
-  font-size: 13px;
-  padding: 0 10px;
-  overflow-wrap: anywhere;
-}
-.channelChoices [aria-pressed="true"]::before {
-  content: "✓";
 }
 #channelForm {
   margin-bottom: 12px;

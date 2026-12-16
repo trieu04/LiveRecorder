@@ -1126,6 +1126,10 @@ function ownerLabel(user) {
     ? `<span class="ownerLabel"><bdi>${esc(label)}</bdi><small>${handle}</small></span>`
     : handle;
 }
+function channelChoiceLabel(user) {
+  const label = displayName(user);
+  return `<span>@${esc(user)}</span>${label ? `<small><bdi>${esc(label)}</bdi></small>` : ""}`;
+}
 async function fetchAccount(user) {
   const current = profiles.get(user);
   if (current?.expiresAt > Date.now()) return;
@@ -1138,7 +1142,8 @@ async function fetchAccount(user) {
     if (!$("library").hidden) library();
     for (const el of document.querySelectorAll("[data-channel] .accountName")) {
       if (el.parentElement.dataset.channel !== user) continue;
-      el.innerHTML = ownerLabel(user);
+      el.innerHTML = channelChoiceLabel(user);
+      el.dispatchEvent(new Event("profilechange", { bubbles: true }));
     }
   } catch {
     // Keep the handle available when TikTok cannot resolve the account.
@@ -1979,18 +1984,38 @@ function openRecorder(initialChannel, when = "now", plan) {
       const busy = active.has(key) || modes.has(key);
       const label = active.has(key) ? "Đang ghi"
         : modes.get(key) === "auto" ? "Tự động" : "Có lịch";
-      return `<div><button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>${pins.has(key) ? icon("pin") : ""}<span class="accountName">${ownerLabel(channel)}</span>${busy ? " · " + label : ""}</button></div>`;
+      return `<button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>${pins.has(key) ? icon("pin") : ""}<span class="accountName">${channelChoiceLabel(channel)}</span>${busy ? `<span class="channelStatus">${label}</span>` : ""}</button>`;
     }).join("");
     quickChannels.innerHTML = choices
-      ? `<div class="channelChoices">${choices}</div>`
+      ? `<div class="channelChoices">${choices}</div><p role="status" hidden>Không có kênh phù hợp trong danh sách.</p>`
       : "";
     icons();
   }
-  function updateSelection() {
-    const key = input.value.trim().match(accountPattern)?.[1].toLowerCase();
-    for (const button of quickChannels.querySelectorAll("[data-channel]"))
-      button.setAttribute("aria-pressed", key === button.dataset.channel);
+  function recorderAccount() {
+    const value = input.value.trim();
+    const url = value.match(/^https:\/\/(?:www\.|m\.)?tiktok\.com\/@?(\w[\w.]{0,63})(?:\/live)?\/?(?:[?#]\S*)?$/i);
+    return url ? "@" + url[1] : value;
   }
+  input.onblur = () => {
+    input.value = recorderAccount();
+  };
+  function searchText(text) {
+    return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+  }
+  let query = "";
+  function updateSelection() {
+    const key = recorderAccount().match(accountPattern)?.[1].toLowerCase();
+    let found = false;
+    for (const button of quickChannels.querySelectorAll("[data-channel]")) {
+      const user = button.dataset.channel;
+      button.hidden = !user.includes(query) && !searchText(displayName(user)).includes(query);
+      button.setAttribute("aria-pressed", key === user);
+      if (!button.hidden) found = true;
+    }
+    const empty = quickChannels.querySelector('[role="status"]');
+    if (empty) empty.hidden = found;
+  }
+  quickChannels.addEventListener("profilechange", updateSelection);
   const invalidChannel = "Chỉ nhập một tên kênh TikTok hoặc một URL LIVE.";
   input.onpaste = (event) => {
     // Single-line inputs silently join lines when pasting.
@@ -2002,13 +2027,16 @@ function openRecorder(initialChannel, when = "now", plan) {
   };
   input.oninput = () => {
     $("err").textContent = "";
+    query = searchText(recorderAccount().replace(/^@/, ""));
     updateSelection();
+    quickChannels.scrollTop = 0;
   };
   quickChannels.onclick = (e) => {
     const channel = e.target.closest("button")?.dataset.channel;
     if (!channel) return;
     input.value = "@" + channels.get(channel);
     $("err").textContent = "";
+    query = "";
     updateSelection();
   };
   function timing() {
@@ -2060,7 +2088,7 @@ function openRecorder(initialChannel, when = "now", plan) {
       if (!field.disabled)
         timingParams.set(key, new Date(field.value).getTime());
     }
-    const account = input.value.trim();
+    const account = recorderAccount();
     if (!accountPattern.test(account)) {
       $("err").textContent = invalidChannel;
       input.focus();

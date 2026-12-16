@@ -18,7 +18,23 @@ const base = fileURLToPath(new URL("../", import.meta.url));
 const config = join(base, "storage.local.json");
 export const local = join(base, "recordings");
 const volumes = "/Volumes";
-const diskPath = (name) => join(volumes, name, "LiveRecorder", "recordings");
+const defaultFolder = "ProgramData/LiveRecorder";
+// The first folder is active. Older folders stay visible in the library.
+function folders(cfg, disk) {
+  return Object.hasOwn(cfg.folders ?? {}, disk)
+    ? cfg.folders[disk]
+    : [defaultFolder, "LiveRecorder"];
+}
+function parts(folder) {
+  const names = folder.trim().split("/");
+  if (
+    names.some((name) =>
+      !name.trim() || name === "." || name === ".." || /[\\\x00-\x1f]/.test(name)
+    )
+  )
+    throw Error("Nhập đường dẫn tương đối trên ổ, không dùng / ở đầu, . hoặc ..");
+  return [...names, "recordings"];
+}
 const mounted = (name) => {
   try {
     const path = join(volumes, name);
@@ -37,35 +53,45 @@ function settings() {
   if (!existsSync(config)) return { disk: "", history: [] };
   return JSON.parse(readFileSync(config, "utf8"));
 }
-function destination(disk) {
+function destination(disk, folder, create = false) {
   if (!disk) return local;
   if (!mounted(disk))
     throw Error("Ổ lưu trữ chưa kết nối. Hãy gắn ổ hoặc chọn nơi lưu khác.");
-  const root = diskPath(disk);
-  for (const folder of [join(volumes, disk, "LiveRecorder"), root]) {
-    if (!existsSync(folder)) mkdirSync(folder, { mode: 0o700 });
-    if (!lstatSync(folder).isDirectory())
+  let root = join(volumes, disk);
+  for (const part of parts(folder)) {
+    root = join(root, part);
+    if (create && !existsSync(root)) mkdirSync(root, { mode: 0o700 });
+    if (!lstatSync(root).isDirectory())
       throw Error("Thư mục lưu không hợp lệ");
   }
   return root;
 }
-export function recordingRoot(disk = settings().disk) {
-  const root = destination(disk);
+export function recordingRoot(disk = settings().disk, folder) {
+  const root = destination(disk, folder ?? folders(settings(), disk)[0], true);
   if (!disk) mkdirSync(root, { recursive: true, mode: 0o700 });
   accessSync(root, constants.W_OK);
   return root;
 }
-export function configure(disk) {
+export function configure(disk, folder) {
   const cfg = settings();
-  recordingRoot(disk);
+  const previous = folders(cfg, disk);
+  const active = folder?.trim() ?? previous[0];
+  recordingRoot(disk, active);
+  if (disk) {
+    cfg.folders ??= {};
+    cfg.folders[disk] = [...new Set([active, ...previous])];
+  }
   const history = [...new Set([...cfg.history, disk].filter(Boolean))];
-  writeFileSync(config + ".tmp", JSON.stringify({ disk, history }, null, 2), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    config + ".tmp",
+    JSON.stringify({ ...cfg, disk, history }, null, 2),
+    { mode: 0o600 },
+  );
   renameSync(config + ".tmp", config);
 }
 export function storage() {
-  const { disk, history } = settings();
+  const cfg = settings();
+  const { disk, history } = cfg;
   const disks = existsSync(volumes)
     ? readdirSync(volumes)
         .filter(mounted)
@@ -79,37 +105,41 @@ export function storage() {
         })
     : [];
   const options = [...new Set(["", ...disks, ...history])].map((name) => {
-    const path = name ? diskPath(name) : local;
+    const folder = name ? folders(cfg, name)[0] : "";
+    const path = name ? join(volumes, name, folder, "recordings") : local;
     try {
       if (name && !mounted(name)) throw Error();
-      const target = existsSync(path) ? path : join(volumes, name);
+      const target = name ? join(volumes, name) : base;
       accessSync(target, constants.W_OK);
       const { bavail, bsize } = statfsSync(target);
-      return { name, path, free: bavail * bsize, online: true };
+      return { name, folder, path, free: bavail * bsize, online: true };
     } catch {
-      return { name, path, online: false };
+      return { name, folder, path, online: false };
     }
   });
   return { disk, options };
 }
 export function indexSessions() {
   const map = new Map();
-  const { history } = settings();
+  const cfg = settings();
+  const { history } = cfg;
   for (const disk of ["", ...history]) {
     if (disk && !mounted(disk)) continue;
-    const path = disk ? diskPath(disk) : local;
-    try {
-      if (!lstatSync(path).isDirectory()) continue;
-      for (const d of readdirSync(path, { withFileTypes: true })) {
-        if (
-          !d.isDirectory() ||
-          !/^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/.test(d.name)
-        )
-          continue;
-        const dir = join(path, d.name);
-        if (!map.has(d.name)) map.set(d.name, { dir, disk });
-      }
-    } catch {}
+    for (const folder of disk ? folders(cfg, disk) : [""]) {
+      try {
+        const path = destination(disk, folder);
+        if (!lstatSync(path).isDirectory()) continue;
+        for (const d of readdirSync(path, { withFileTypes: true })) {
+          if (
+            !d.isDirectory() ||
+            !/^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/.test(d.name)
+          )
+            continue;
+          const dir = join(path, d.name);
+          if (!map.has(d.name)) map.set(d.name, { dir, disk });
+        }
+      } catch {}
+    }
   }
   return map;
 }

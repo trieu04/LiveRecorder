@@ -826,6 +826,19 @@ button:disabled {
 #applyStorage {
   width: 100%;
 }
+#folderField label {
+  display: block;
+  min-height: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+}
+#diskFolder {
+  padding: 10px;
+  border: 1px solid #dce0ec;
+  border-radius: 9px;
+}
 #folder {
   font-size: 13px;
   overflow-wrap: anywhere;

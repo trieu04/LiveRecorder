@@ -1226,17 +1226,28 @@ $("storage").onclick = () => {
             "</option>",
         )
         .join("") +
-      '</select><p id="folder"></p><div id="err"></div><button id="applyStorage" class="primary">Lưu cấu hình</button>',
+      '</select><div id="folderField"><label for="diskFolder">Thư mục trên ổ</label><input id="diskFolder" autocomplete="off" placeholder="ProgramData/LiveRecorder"></div><p id="folder"></p><div id="err"></div><button id="applyStorage" class="primary">Lưu cấu hình</button>',
   );
   const current = () => cfg.options[Number($("volume").value)];
   $("volume").onchange = () => {
-    $("folder").textContent = current().path;
+    const { name, folder, path } = current();
+    $("err").textContent = "";
+    $("folderField").hidden = !name;
+    $("diskFolder").value = folder;
+    $("diskFolder").oninput = () => {
+      $("folder").textContent = name
+        ? "/Volumes/" + name + "/" + $("diskFolder").value.trim() + "/recordings"
+        : path;
+    };
+    $("diskFolder").oninput();
     $("applyStorage").disabled = !current().online;
   };
   $("volume").onchange();
   $("applyStorage").onclick = async () => {
     try {
-      await api("/storage?disk=" + encodeURIComponent(current().name), true);
+      const params = new URLSearchParams({ disk: current().name });
+      if (current().name) params.set("folder", $("diskFolder").value);
+      await api("/storage?" + params, true);
       modal.close();
       await refresh();
     } catch (e) {

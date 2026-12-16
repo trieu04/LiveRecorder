@@ -96,7 +96,9 @@ Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ ph
 
 ## Ổ lưu trữ và xóa phiên
 
-Chọn nút ổ đĩa trong Thư viện để đổi nơi lưu cho các phiên mới trên web và CLI. Ổ ngoài dùng thư mục LiveRecorder/recordings ở cấp gốc. Ứng dụng nhớ lựa chọn trong storage.local.json, tìm các ổ theo tên gắn trên macOS và đọc cả thư viện cũ trên máy. Nếu ổ đã chọn bị tháo, cần gắn lại hoặc đổi nơi lưu trước khi ghi. Không tháo ổ trong lúc đang ghi.
+Trong **Thư viện → Nơi lưu**, chọn ổ ngoài, nhập **Thư mục trên ổ** rồi bấm **Lưu cấu hình**. Nhập đường dẫn tính từ gốc ổ, ví dụ `ProgramData/LiveRecorder`. Ứng dụng tự thêm thư mục con `recordings` và hiển thị đường dẫn đầy đủ trước khi lưu.
+
+Web và CLI dùng chung cấu hình trong `storage.local.json`. Mỗi ổ có thư mục riêng. Đổi thư mục chỉ áp dụng cho các phiên và lịch mới. Thư viện vẫn đọc các thư mục đã dùng trên ổ và các bản ghi trên máy. Nếu ổ đã chọn bị tháo, cần gắn lại hoặc đổi nơi lưu trước khi ghi. Không tháo ổ trong lúc đang ghi.
 
 Nút thùng rác xóa một phiên. Để xóa nhiều phiên, đánh dấu từng dòng hoặc chọn tất cả kết quả đang lọc rồi nhấn Xóa đã chọn. Sau khi xác nhận, ứng dụng xóa vĩnh viễn cả thư mục phiên, gồm video, ảnh, nhật ký và báo cáo. Phiên đang ghi hoặc đang tạo bản phát được bảo vệ.
 

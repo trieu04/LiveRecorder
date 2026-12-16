@@ -99,7 +99,7 @@ async function runManager() {
     const key = name.toLowerCase();
     const dir = mkdtempSync(
       join(
-        recordingRoot(disk),
+        recordingRoot(disk, config.folder),
         name + "-" + new Date().toISOString().replaceAll(":", "-") + "-",
       ),
     );

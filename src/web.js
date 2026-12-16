@@ -230,7 +230,7 @@ const server = createServer(async (req, res) => {
         if (!storage().options.some((o) => o.name === disk && o.online))
           return send({ error: "Không thể dùng ổ này" }, 400);
         try {
-          configure(disk);
+          configure(disk, url.searchParams.get("folder"));
           return send({});
         } catch (e) {
           return send({ error: e.message }, 400);
@@ -293,13 +293,15 @@ const server = createServer(async (req, res) => {
       }
       try {
         const timing = schedule(url.searchParams);
-        const disk = storage().disk;
-        recordingRoot(disk);
+        const { disk, options } = storage();
+        const folder = options.find((o) => o.name === disk)?.folder;
+        recordingRoot(disk, folder);
         const result = await requestManager("start", {
           name,
           quality,
           interval,
           disk,
+          folder,
           ...timing,
         });
         return send(result, result.error ? 409 : 200);

@@ -1,7 +1,7 @@
 import { account, avatarFile } from "./accounts.js";
-import { connection, lives, continuous, playlist } from "./cuts.js";
+import { connectionInfo, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
-import { interaction } from "./participants.js";
+import { imageUrl, interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions } from "./storage.js";
 import { createServer } from "node:http";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
@@ -43,6 +43,17 @@ async function restoreAvatars(dir, rows) {
   }
 }
 
+// Older sessions may contain a profile for the host among the participants.
+async function archivedOwner(dir, id) {
+  const user = id.split("-")[0].toLowerCase();
+  const people = JSON.parse(await readFile(join(dir, "participants.json"), "utf8"));
+  const owner = people.find((p) => p.username?.toLowerCase() === user);
+  return {
+    avatar: imageUrl(owner?.profile?.avatarUrl),
+    displayName: owner?.nickname?.trim(),
+  };
+}
+
 async function describe(id, { dir, disk }, jobs, interrupted) {
   const job = jobs.get(id);
   const info = await stat(join(dir, "events.jsonl")).catch(() => null);
@@ -74,7 +85,8 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
       await handle.close();
     }
   }
-  const frames = (await readdir(join(dir, "media")).catch(() => []))
+  const entries = await readdir(join(dir, "media")).catch(() => []);
+  const frames = entries
     .filter((f) => /^frame-\d+\.jpg$/.test(f))
     .sort();
   const summary = job
@@ -84,17 +96,25 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
         .catch(() => null);
   const quality = job?.quality ?? last.quality ?? "best";
   const recorded = quality === "none" ? last.connected : size;
+  const room = await connectionInfo(dir).catch(() => ({ roomId: null }));
+  const hasAvatar = entries.includes("avatar.jpg");
+  const archived = !job && summary && (!hasAvatar || !room.displayName)
+    ? await archivedOwner(dir, id).catch(() => null)
+    : null;
   const item = {
     quality,
     playMs: (await playlist(dir, id)).ms,
-    roomId: await connection(dir).catch(() => null),
+    roomId: room.roomId,
+    displayName: room.displayName || archived?.displayName,
     video: existsSync(join(dir, "video.mkv")),
     id,
     disk,
     size,
     ms: last.ms ?? 0,
     started: info?.birthtimeMs,
-    thumb: job ? frames.at(-1) : frames[0],
+    avatar: hasAvatar ? "/media/" + id + "/avatar.jpg" : archived?.avatar,
+    thumb: (job ? frames.at(-1) : frames[0]) ??
+      (entries.includes("thumbnail.jpg") ? "thumbnail.jpg" : undefined),
     viewers: job ? last.viewers : summary?.peakViewers,
     hearts: job ? last.hearts : summary?.lastTotalHearts,
     status: job
@@ -156,7 +176,7 @@ const server = createServer(async (req, res) => {
       return res.end(photo);
     }
     const media = path.match(
-      /^\/media\/([\w.-]+)\/(play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
+      /^\/media\/([\w.-]+)\/(avatar\.jpg|thumbnail\.jpg|play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
     );
     if (media && ![".", ".."].includes(media[1])) {
       const session = indexSessions().get(media[1]);

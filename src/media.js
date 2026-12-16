@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { avatarUrl, imageUrl } from "./participants.js";
+import { saveImage } from "./image.js";
+import { sessionAvatar } from "./accounts.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { open, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,6 +32,20 @@ export function parseInterval(value = "30") {
   if (!/^\d+$/.test(String(value)) || Number(value) > 3600)
     throw Error("Khoảng chụp từ 0 đến 3600 giây");
   return Number(value);
+}
+
+export async function roomImages(dir, info, quality, signal, username) {
+  const out = join(dir, "media");
+  const tasks = [username
+    ? sessionAvatar(out, username, info.owner ?? {}, signal)
+    : saveImage(out, "avatar.jpg", [avatarUrl(info.owner ?? {})], signal)];
+  if (quality === "none" || quality === "audio") {
+    tasks.push(saveImage(out, "thumbnail.jpg", [
+      selectSource(info.stream_url ?? {}, "low"),
+      imageUrl(info.cover),
+    ], signal));
+  }
+  await Promise.all(tasks);
 }
 
 // Capture from the incoming stream before the MKV or HLS buffers fill.

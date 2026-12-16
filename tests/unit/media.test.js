@@ -11,7 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { prepare, parseInterval, parseQuality, selectSource } from "../../src/media.js";
+import { createServer } from "node:http";
+import { avatarUrl } from "../../src/participants.js";
+import { roomImages, prepare, parseInterval, parseQuality, selectSource } from "../../src/media.js";
 
 test("Giới hạn khoảng chụp", () => {
   assert.equal(parseInterval(), 30);
@@ -136,4 +138,30 @@ test("Chọn nguồn gốc TikTok theo chất lượng và các mức có sẵn"
   assert.equal(selectSource({ hls_pull_url: "https://live" }, "sd"), "https://live");
   assert.equal(parseQuality("none"), "none");
   assert.throws(() => parseQuality("invalid"));
+});
+
+test("Một ảnh bìa riêng cho âm thanh và dữ liệu, không tạo ảnh timeline", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lr-cover-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const video = execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:duration=1",
+    "-c:v", "libx264", "-f", "flv", "pipe:1",
+  ]);
+  const server = createServer((req, res) => res.end(video));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const source = "http://127.0.0.1:" + server.address().port + "/live.flv";
+  const info = { stream_url: { flv_pull_url: { SD2: source } } };
+  for (const mode of ["audio", "none"]) {
+    const session = join(dir, mode);
+    await roomImages(session, info, mode);
+    const media = join(session, "media");
+    assert.deepEqual(await readdir(media), ["thumbnail.jpg"]);
+    assert.equal((await readFile(join(media, "thumbnail.jpg"))).readUInt16BE(), 0xffd8);
+  }
+  await roomImages(join(dir, "video"), info, "best");
+  assert.deepEqual((await readdir(dir)).sort(), ["audio", "none"]);
+  const url = "https://example.org/owner.jpg";
+  assert.equal(avatarUrl({ avatar_thumb: { url_list: ["", url] } }), url);
 });

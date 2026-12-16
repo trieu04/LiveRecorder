@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { recordingRoot } from "./storage.js";
 import { journal, analyze, types } from "./analysis.js";
 
-import { prepare, parseInterval, firstFrameArgs, parseQuality, selectSource } from "./media.js";
+import { roomImages, prepare, parseInterval, firstFrameArgs, parseQuality, selectSource } from "./media.js";
 const arg = process.argv[2];
 if (arg === "--analyze" && process.argv[3]) {
   console.log(await analyze(process.argv[3]));
@@ -34,6 +34,7 @@ console.log(dir);
 const log = journal(dir, quality);
 const live = new TikTokLiveConnection(name, { processInitialData: false });
 const output = join(dir, audioOnly ? "audio.m4a" : "video.mkv");
+const images = new AbortController();
 let connected = false;
 let mediaTask,
   mediaTimer,
@@ -46,6 +47,7 @@ log("start");
 async function finish(reason, failed = false) {
   if (stopping) return;
   stopping = true;
+  images.abort();
   clearInterval(timer);
   if (
     child &&
@@ -105,10 +107,14 @@ try {
     connected = true;
     log("connected", {
       roomId,
+      displayName: info.owner?.nickname,
       viewerCount: info.user_count,
       totalLikeCount: info.like_count,
     });
     timer = setInterval(() => log("sample"), 5000);
+    roomImages(dir, info, quality, images.signal, name).catch(() => {
+      console.warn("Không lưu được ảnh phiên LIVE.");
+    });
     if (!dataOnly) startCapture(info);
   }
 } catch (err) {

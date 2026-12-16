@@ -84,6 +84,8 @@ export function journal(dir, quality) {
       likes,
       ...(isInteraction ? interaction(type, data) : {}),
     };
+    if (type === "connected" && typeof data.displayName === "string")
+      row.displayName = data.displayName.trim() || undefined;
     if (type === "connected" || isInteraction) row.roomId ??= roomId;
     if (type === "roomUser") {
       row.totalUser = data.totalUser;

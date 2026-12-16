@@ -2,7 +2,7 @@ import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 // Read only connection metadata, never infer the room from the account or date.
-export async function connection(dir) {
+export async function connectionInfo(dir) {
   const file = await open(join(dir, "events.jsonl"), "r");
   try {
     const buffer = Buffer.alloc(65536);
@@ -12,17 +12,18 @@ export async function connection(dir) {
       const row = JSON.parse(line);
       if (row.type !== "connected") continue;
       const value = row.roomId;
-      if (
+      const valid =
         (typeof value === "string" || Number.isSafeInteger(value)) &&
-        /^[1-9]\d*$/.test(value)
-      )
-        return String(value);
-      break;
+        /^[1-9]\d*$/.test(value);
+      return {
+        roomId: valid ? String(value) : null,
+        displayName: typeof row.displayName === "string" ? row.displayName.trim() : undefined,
+      };
     }
   } finally {
     await file.close();
   }
-  return null;
+  return { roomId: null };
 }
 
 // Use the actual HLS segment lengths, excluding connection and shutdown time.
@@ -87,6 +88,8 @@ export function lives(items, jobs) {
       status:
         active?.status ??
         (sources.some((s) => s.status === "partial") ? "partial" : last.status),
+      displayName: sources.findLast((s) => s.displayName)?.displayName,
+      avatar: sources.findLast((s) => s.avatar)?.avatar,
       thumb: preview?.thumb,
       thumbId: preview?.id,
       hearts: last.hearts,

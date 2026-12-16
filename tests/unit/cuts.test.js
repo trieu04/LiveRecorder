@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lives, connection, continuous, playlist } from "../../src/cuts.js";
+import { lives, connectionInfo, continuous, playlist } from "../../src/cuts.js";
 
 test("One live per user and exact room, across disks and recording gaps", () => {
   const a = {
@@ -38,10 +38,12 @@ test("Keep exact room ID and reject lossy numeric metadata", async (t) => {
   ]) {
     await writeFile(
       join(dir, "events.jsonl"),
-      JSON.stringify({ type: "connected", roomId }) + "\n",
+      JSON.stringify({ type: "connected", roomId, displayName: "Mây 🎵" }) + "\n",
     );
+    const info = await connectionInfo(dir);
+    assert.equal(info.displayName, "Mây 🎵");
     assert.equal(
-      await connection(dir),
+      info.roomId,
       typeof roomId === "string" ? roomId : null,
     );
   }

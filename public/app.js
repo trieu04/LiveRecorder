@@ -1091,10 +1091,15 @@ const labels = {
   partial: "Gián đoạn",
   failed: "Ghi thất bại",
 };
+const storageSize = (s) => s.totalSize ?? s.size;
 const bytes = (n) =>
   n >= 1073741824
     ? (n / 1073741824).toFixed(2) + " GB"
-    : (n / 1048576).toFixed(1) + " MB";
+    : n >= 1048576
+      ? (n / 1048576).toFixed(1) + " MB"
+      : n >= 1024
+        ? (n / 1024).toFixed(1) + " KB"
+        : n + " B";
 const stamp = (s) =>
   s.started
     ? new Date(s.started).toLocaleString("vi-VN", {
@@ -1230,7 +1235,7 @@ function removeSessions(keys) {
             "<br><small>" +
             esc(s.disk || "Trên máy") +
             " · " +
-            bytes(s.size) +
+            bytes(storageSize(s)) +
             "</small></p>",
         )
         .join("") +
@@ -1392,7 +1397,7 @@ function cardPreview(session, status, type = recordingType(session)) {
   </button>`;
 }
 function liveSize(s) {
-  return currentRecording(s).quality === "none" ? "Chỉ dữ liệu" : bytes(s.size);
+  return bytes(storageSize(s));
 }
 function liveFacts(s) {
   return `<div class="facts">
@@ -1448,7 +1453,7 @@ function historyHTML(s) {
     <div class="cardDetails">
       <div class="cardLine">${icon("calendar-days")}${stamp(s)}</div>
       <div class="facts">${icon("layers-3")}${type} ${icon("users")}Đỉnh ${fmt(s.viewers)}
-        <small>${bytes(s.size)}</small></div>
+        <small>${bytes(storageSize(s))}</small></div>
       ${s.roomId ? `<small class="roomNumber">Phòng ${esc(s.roomId)}</small>` : ""}
       ${joined ? `<small>Đã nối ${recordings.length} lần ghi</small>
         <div class="ribbon">${recordings.map((r, i) => `<i style="flex:${r.playMs || r.ms || 1}" title="Lần ${i + 1} · ${time(r.playMs || r.ms)}"></i>`).join("")}</div>` : ""}
@@ -1758,7 +1763,7 @@ function library() {
     ["radio", "Phiên live", list.length],
     ["layers", "Lần ghi", list.reduce((n, s) => n + sourcesOf(s).length, 0)],
     ["clock-3", "Đã ghi", time(list.reduce((n, s) => n + s.ms, 0))],
-    ["database", "Dung lượng", bytes(list.reduce((n, s) => n + s.size, 0))],
+    ["database", "Dung lượng", bytes(list.reduce((n, s) => n + storageSize(s), 0))],
   ]
     .map(
       ([symbol, label, value]) =>

@@ -2,7 +2,7 @@ import { account, avatarFile } from "./accounts.js";
 import { connectionInfo, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
 import { imageUrl, interaction } from "./participants.js";
-import { recordingRoot, configure, storage, indexSessions } from "./storage.js";
+import { recordingRoot, configure, storage, indexSessions, recordingBytes } from "./storage.js";
 import { createServer } from "node:http";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
@@ -64,14 +64,18 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
   const key = [
     dir,
     info?.mtimeMs,
+    (await stat(dir).catch(() => null))?.mtimeMs,
+    (await stat(join(dir, "media")).catch(() => null))?.mtimeMs,
     (await stat(join(dir, "media", "play.m3u8")).catch(() => null))?.mtimeMs,
     size,
     job?.stopping,
     !!job,
     interrupted.has(id),
   ].join("/");
-  if (!job && !preparing.has(id) && cache.get(id)?.key === key)
-    return cache.get(id).item;
+  const cached = cache.get(id);
+  // In-place edits to sidecar files do not change directory timestamps.
+  if (!job && !preparing.has(id) && cached?.key === key && Date.now() < cached.expires)
+    return cached.item;
   let last = {};
   if (info?.size) {
     const handle = await open(join(dir, "events.jsonl"), "r");
@@ -132,7 +136,7 @@ async function describe(id, { dir, disk }, jobs, interrupted) {
           ? "partial"
           : "saved",
   };
-  if (!job && !preparing.has(id)) cache.set(id, { key, item });
+  if (!job && !preparing.has(id)) cache.set(id, { key, item, expires: Date.now() + 60000 });
   return item;
 }
 const files = [
@@ -361,7 +365,12 @@ const server = createServer(async (req, res) => {
       );
       if (path === "/sessions" || path === "/live.m3u8") {
         const sessions = await Promise.all(
-          ids.map((id) => describe(id, index.get(id), jobs, interrupted)),
+          ids.map(async (id) => {
+            const entry = index.get(id);
+            const item = await describe(id, entry, jobs, interrupted);
+            if (path === "/sessions") item.totalSize ??= await recordingBytes(entry.dir);
+            return item;
+          }),
         );
         const grouped = lives(sessions, jobs);
         if (path === "/live.m3u8") {

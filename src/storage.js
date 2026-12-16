@@ -11,6 +11,7 @@ import {
   statfsSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
@@ -142,4 +143,21 @@ export function indexSessions() {
     }
   }
   return map;
+}
+
+export async function recordingBytes(dir) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  let total = 0;
+  // Bound concurrent stats for long recordings with thousands of HLS segments.
+  for (let i = 0; i < entries.length; i += 32) {
+    const sizes = await Promise.all(entries.slice(i, i + 32).map(async (entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return recordingBytes(path);
+      if (!entry.isFile()) return 0;
+      const info = await lstat(path).catch(() => null);
+      return info?.isFile() ? info.size : 0;
+    }));
+    total += sizes.reduce((sum, size) => sum + size, 0);
+  }
+  return total;
 }

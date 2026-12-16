@@ -106,6 +106,7 @@ export function lives(items, jobs) {
         : peaks.length
           ? Math.max(...peaks)
           : null,
+      totalSize: sources.reduce((n, s) => n + (s.totalSize ?? s.size), 0),
       size: sources.reduce((n, s) => n + s.size, 0),
       ms: sources.reduce((n, s) => n + (s.playMs || s.ms), 0),
     };

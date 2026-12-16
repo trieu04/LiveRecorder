@@ -94,6 +94,13 @@ function openBox(title, html) {
   modal.showModal();
 }
 $("closeDialog").onclick = () => modal.close();
+for (const button of [$("closeDialog"), $("closeMusic")]) {
+  button.closest("dialog").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!event.repeat) button.click();
+  });
+}
 let state = { ids: [], sessions: [], active: [] },
   id,
   events = [],

@@ -440,6 +440,18 @@ dialog {
   width: min(440px, 94%);
   padding: 22px;
 }
+dialog > section > button[aria-keyshortcuts="Escape"] {
+  flex-shrink: 0;
+  padding: 0 8px;
+}
+dialog kbd {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
 dialog::backdrop {
   background: #14173166;
 }
@@ -1732,9 +1744,6 @@ button:focus-visible {
   width: 24px;
   height: 24px;
 }
-#closeMusic {
-  width: 40px;
-}
 #nowMusic {
   display: flex;
   align-items: center;
@@ -2450,7 +2459,7 @@ dialog:has(#recordForm, #channelManager) #heading svg {
   border-radius: 13px;
 }
 dialog:has(#recordForm, #channelManager) #closeDialog {
-  width: 44px;
+  min-width: 44px;
   min-height: 44px;
   border-radius: 10px;
   color: #666d83;

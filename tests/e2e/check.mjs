@@ -15,7 +15,9 @@ try {
   await p.fill("#accounts", "bad name");
   await p.click("form button[type=submit]");
   await p.waitForSelector("#err:not(:empty)");
-  await p.click("#closeDialog");
+  await p.focus("#accounts");
+  await p.keyboard.press("Escape");
+  await p.waitForSelector("dialog[open]", { state: "detached" });
   await p.setViewportSize({ width: 390, height: 844 });
   if (await p.evaluate(() => document.body.scrollWidth > 390))
     throw Error("Mobile overflow");

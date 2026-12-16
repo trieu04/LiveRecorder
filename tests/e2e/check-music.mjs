@@ -115,7 +115,9 @@ try {
   delay = false;
   await scan();
   assert.deepEqual(calls.slice(-3), [3780, 3804, 3828]);
-  await page.click("#closeMusic");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#music", { state: "hidden" });
+  assert.equal(new URL(page.url()).searchParams.has("music"), false);
   await page.locator("#rail").scrollIntoViewIfNeeded();
   const rail = await page.locator("#rail").boundingBox();
   await page.mouse.move(rail.x + rail.width * 0.13, rail.y + 90);

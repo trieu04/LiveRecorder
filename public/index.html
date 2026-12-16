@@ -33,6 +33,23 @@
     <div id="settingsPage" hidden>
       <h1>Cài đặt</h1>
       <article>
+        <h2><i data-lucide="radio"></i>Kiểm tra LIVE</h2>
+        <p>Áp dụng cho mọi kênh tự ghi và hẹn giờ. Kênh vừa bật tự ghi được kiểm tra ngay.</p>
+        <p id="checksOffline" role="status" hidden>Lịch đã lưu sẽ áp dụng khi bộ ghi khởi động.</p>
+        <form id="checkForm">
+          <div class="settingFields">
+            <label>Chu kỳ mỗi kênh (phút)<input name="minutes" type="number" min="5" required /></label>
+            <label>Giữa hai lượt (giây)<input name="gapSeconds" type="number" min="1" required /></label>
+            <label>Độ lệch ± (giây)<input name="jitterSeconds" type="number" min="0" required /></label>
+          </div>
+          <p>Khuyến nghị 5 phút/kênh, cách nhau 60 ± 2 giây. Nếu gặp lỗi 429, hãy tăng khoảng chờ.</p>
+          <div class="settingActions">
+            <button class="primary" id="saveChecks">Lưu lịch kiểm tra</button>
+            <span role="status" id="checkMessage"></span>
+          </div>
+        </form>
+      </article>
+      <article>
         <h2><i data-lucide="sliders-horizontal"></i>Ghi và xem lại</h2>
         <p>LiveRecorder lưu cấu hình ghi gần nhất của từng kênh trên máy. Kênh chưa có cấu hình riêng dùng mặc định bên dưới.</p>
         <form id="preferences">

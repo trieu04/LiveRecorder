@@ -110,7 +110,16 @@ Trong **Ghi phiên mới**, chọn một trong ba chế độ. Các mốc giờ 
 
 Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem thẻ kênh trong **Thư viện** để kiểm tra hoặc hủy lịch. Khi đang ghi, nút **Cấu hình** chỉ cho xem thông số của lần ghi hiện tại. Khi kênh tự ghi đang chờ LIVE, bạn có thể chỉnh nội dung ghi, chất lượng, chu kỳ chụp và giờ dừng. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
 
-Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ phần đầu hoặc phiên rất ngắn. Giữ máy thức, kết nối mạng và ổ lưu. Khi tắt máy, phiên đang ghi sẽ gián đoạn. Chạy lại `pnpm run recorder` để khôi phục lịch còn hiệu lực từ `.recorder/plans.json`.
+### Khoảng kiểm tra LIVE
+
+Trong **Cài đặt → Kiểm tra LIVE**, chỉnh các giá trị rồi bấm **Lưu lịch kiểm tra**. Cấu hình được lưu trong `.recorder/checks.json` và áp dụng ngay cho lịch đang chờ. Nếu bộ ghi đang tắt, cấu hình có hiệu lực khi bộ ghi khởi động.
+
+- Khi bật **Tự động** cho kênh mới, bộ ghi kiểm tra ngay cả khi vừa kiểm tra kênh khác. Sửa lịch hoặc khởi động lại bộ ghi không kích hoạt thêm lượt này.
+- Các lượt tiếp theo và lịch **Hẹn giờ** đến hạn dùng chung hàng đợi. Mặc định mỗi kênh chờ ít nhất **5 phút** kể từ lần kiểm tra trước hoặc khi kết thúc ghi. Bạn có thể tăng thời gian này.
+- Khoảng cách giữa hai lượt mặc định **60 giây**, độ lệch ngẫu nhiên **±2 giây** (58–62 giây). Nhập độ lệch 0 để dùng khoảng cách cố định. Với 6 kênh đang chờ, mỗi vòng mất khoảng 6 phút. Kênh đang ghi không chiếm lượt.
+- Đây là mức khuyến nghị của ứng dụng. [Bảng giới hạn API của TikTok](https://developers.tiktok.com/docs/en/tiktok-api-v2-rate-limit) không nêu hạn mức cho cách kiểm tra LIVE của `tiktok-live-connector`. Một lượt có thể gửi nhiều yêu cầu. Nếu gặp HTTP 429, hãy tăng khoảng cách giữa các lượt và chu kỳ mỗi kênh.
+
+Việc kiểm tra định kỳ có thể bỏ lỡ phần đầu hoặc phiên rất ngắn. Giữ máy thức, kết nối mạng và ổ lưu. Khi tắt máy, phiên đang ghi sẽ gián đoạn. Chạy lại `pnpm run recorder` để khôi phục lịch còn hiệu lực từ `.recorder/plans.json`.
 
 ## Quản lý nhiều phiên trên web
 

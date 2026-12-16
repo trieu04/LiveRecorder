@@ -3262,6 +3262,12 @@ button.pinChannel[aria-pressed="true"] {
 #settingsPage p, #settingsPage small {
   color: var(--muted);
 }
+#settingsPage #checksOffline {
+  color: #805017;
+  background: #fff7e6;
+  border-radius: 9px;
+  padding: 10px 12px;
+}
 .settingFields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,7 +1,9 @@
 import { TikTokLiveConnection } from "tiktok-live-connector";
 
 export async function isLive(name) {
-  const live = new TikTokLiveConnection(name);
+  const live = new TikTokLiveConnection(name, {
+    webClientOptions: { timeout: { request: 10000 }, retry: { limit: 0 } },
+  });
   return live.fetchIsLive();
 }
 

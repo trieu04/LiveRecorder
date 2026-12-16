@@ -5,6 +5,7 @@ import { imageUrl, interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions, recordingBytes } from "./storage.js";
 import { createServer } from "node:http";
 import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
+import { readChecks, saveChecks } from "./live-checks.js";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
@@ -292,6 +293,22 @@ const server = createServer(async (req, res) => {
           scanning.delete(id);
         }
       }
+      if (path === "/checks") {
+        const data = {
+          minutes: Number(url.searchParams.get("minutes")),
+          gapSeconds: Number(url.searchParams.get("gapSeconds")),
+          jitterSeconds: Number(url.searchParams.get("jitterSeconds") ?? NaN),
+        };
+        if (snapshot.unavailable) {
+          try {
+            return send(saveChecks(data));
+          } catch (error) {
+            return send({ error: error.code ? "Không lưu được lịch kiểm tra" : error.message }, 400);
+          }
+        }
+        const result = await requestManager("checks", data);
+        return send(result, result.error ? 400 : 200);
+      }
       if (path === "/storage") {
         const disk = url.searchParams.get("disk");
         if (!storage().options.some((o) => o.name === disk && o.online))
@@ -317,7 +334,13 @@ const server = createServer(async (req, res) => {
         )
           return send({ error: "Phiên chưa kết thúc hoặc đang xử lý" }, 409);
         if (req.headers["x-confirm-delete"] !== id) return send({}, 403);
-        preparing.add(id);
+        let interval;
+      try {
+        interval = parseInterval(url.searchParams.get("interval") ?? "30");
+      } catch (error) {
+        return send({ error: error.message }, 400);
+      }
+      preparing.add(id);
         try {
           await rm(session.dir, { recursive: true });
           cache.delete(id);
@@ -429,6 +452,7 @@ const server = createServer(async (req, res) => {
           active: [...jobs.keys()],
           recorderOnline: snapshot.online,
           plans: snapshot.plans,
+          checks: snapshot.unavailable ? readChecks() : snapshot.checks,
           recordingConfigs: Object.fromEntries(
             snapshot.jobs.map(({ id, mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }) =>
               [id, { mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }],

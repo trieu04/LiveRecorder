@@ -72,9 +72,22 @@ try {
     ).status,
     503,
   );
+  await p.click("#settingsTab");
+  await p.waitForSelector("#checkForm");
+  assert.equal(await p.inputValue('[name="minutes"]'), "5");
+  await p.fill('[name="minutes"]', "6");
+  await p.click("#saveChecks");
+  await p.getByText("Đã lưu cho lần khởi động bộ ghi tiếp theo.").waitFor();
+  await p.click("#archive");
   recorder = startRecorder();
   await once(recorder.stdout, "data");
   await p.waitForSelector("#recorderNotice", { state: "hidden" });
+  await p.click("#settingsTab");
+  assert.equal(await p.inputValue('[name="minutes"]'), "6");
+  await p.fill('[name="minutes"]', "5");
+  await p.click("#saveChecks");
+  await p.getByText("Đã lưu cho tất cả kênh.").waitFor();
+  await p.click("#archive");
   await p.click("#record");
   assert.equal(await p.getAttribute("#accounts", "type"), "text");
   await p.fill("#accounts", "@test1, @test2");
@@ -318,6 +331,18 @@ try {
   assert.match(await online.innerText(), /Tự động/);
   const listingNow = async () => (await fetch(url + "/sessions")).json();
   await online.getByText("Đang ghi", { exact: true }).waitFor();
+  // Both auto plans get their first check inside the default 60-second gap.
+  const autoPlans = (await listingNow()).plans;
+  const checkedAt = (name) => autoPlans.find((plan) => plan.name === name).lastCheck;
+  assert.ok(Math.abs(checkedAt("online") - checkedAt("offline")) < 58000);
+  await p.click("#settingsTab");
+  assert.equal(await p.inputValue('[name="minutes"]'), "5");
+  assert.equal(await p.inputValue('[name="gapSeconds"]'), "60");
+  await p.fill('[name="gapSeconds"]', "1");
+  await p.fill('[name="jitterSeconds"]', "0");
+  await p.click("#saveChecks");
+  await p.getByText("Đã lưu cho tất cả kênh.").waitFor();
+  await p.click("#archive");
   const firstPin = p.locator("#favoriteGrid [data-pin]").first();
   await online.locator("[data-pin]").click();
   assert.equal(await firstPin.getAttribute("data-pin"), "online");
@@ -445,6 +470,7 @@ try {
   await once(recorder.stdout, "data");
   const restored = await listingNow();
   assert.equal(restored.recorderOnline, true);
+  assert.deepEqual(restored.checks, { minutes: 5, gapSeconds: 1, jitterSeconds: 0 });
   assert.equal(restored.plans.length, 2);
   assert.equal(restored.plans.find((plan) => plan.name === "online").quality, "sd");
   console.log("Multi-session, restart, scheduling and deletion checks passed");

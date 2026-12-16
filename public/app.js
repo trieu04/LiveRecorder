@@ -1501,6 +1501,30 @@ $("preferences").onsubmit = async (event) => {
     $("savePreferences").disabled = false;
   }
 };
+const checkForm = $("checkForm");
+function displayChecks() {
+  for (const field of checkForm.querySelectorAll("input"))
+    field.value = state.checks[field.name];
+  $("checkMessage").textContent = "";
+}
+checkForm.oninput = () => $("checkMessage").textContent = "";
+checkForm.onsubmit = async (event) => {
+  event.preventDefault();
+  $("saveChecks").disabled = true;
+  try {
+    const params = new URLSearchParams(new FormData(checkForm));
+    const checks = await api("/checks?" + params, true);
+    state.checks = checks;
+    $("checkMessage").textContent = state.recorderOnline === false
+      ? "Đã lưu cho lần khởi động bộ ghi tiếp theo."
+      : "Đã lưu cho tất cả kênh.";
+    await refresh();
+  } catch (error) {
+    $("checkMessage").textContent = error.message;
+  } finally {
+    $("saveChecks").disabled = false;
+  }
+};
 const chapterMs = () => segmentMinutes * 60000;
 function historyHTML(s) {
   const recordings = sourcesOf(s);
@@ -1958,6 +1982,7 @@ function showPage(settings) {
     $("defaultPreviewMinutes").value = recordingDefaults.previewMinutes;
     $("preferenceMessage").textContent = "";
     updateCaptureHelp();
+    displayChecks();
     window.scrollTo(0, 0);
     icons();
   } else library();
@@ -2324,6 +2349,7 @@ async function refresh() {
     applyDefaults(next.recordingSettings?.defaults);
     state = next;
     updateStorage();
+    $("checksOffline").hidden = state.recorderOnline !== false;
     if (!switching) $("warning").textContent = importWarning;
     $("recorderNotice").hidden = state.recorderOnline !== false;
     $("status").classList.toggle("offline", state.recorderOnline === false);

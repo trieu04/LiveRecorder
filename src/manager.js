@@ -13,6 +13,7 @@ import { createServer, createConnection } from "node:net";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { recordingRoot } from "./storage.js";
 
 const base = fileURLToPath(new URL("../", import.meta.url));
@@ -67,6 +68,8 @@ async function runManager() {
   const interrupted = new Set();
   process.chdir(base);
   mkdirSync(".recorder", { recursive: true, mode: 0o700 });
+  const checks = new LiveChecks(readChecks());
+  let pendingChecks = 0;
   let stopping = false;
   // A full disk must not crash the manager or leave a rejected schedule running.
   let dirty = false;
@@ -131,7 +134,8 @@ async function runManager() {
       const plan = plans.get(key);
       if (plan) {
         plan.status = code === 0 ? "waiting" : "retry";
-        plan.next = Date.now() + 60000;
+        plan.config.lastCheck = Date.now();
+        dirty = true;
       }
     });
     return { id };
@@ -140,10 +144,10 @@ async function runManager() {
     plans.set(config.name.toLowerCase(), {
       config,
       status: "waiting",
-      next: 0,
     });
   }
   async function probe(key, plan) {
+    pendingChecks++;
     plan.status = "checking";
     try {
       const { isLive } = await import("./probe.js");
@@ -159,29 +163,26 @@ async function runManager() {
     } catch {
       plan.status = "retry";
     } finally {
-      plan.next = Date.now() + 60000;
+      pendingChecks--;
     }
   }
   function tick() {
     const now = Date.now();
+    for (const job of jobs.values()) if (job.end && now >= job.end) stop(job);
+    for (const [key, plan] of plans) {
+      if (plan.config.end && now >= plan.config.end) remove(key);
+    }
+    const next = !pendingChecks && checks.take(plans, jobs, now);
+    if (next) {
+      dirty = true;
+      void probe(...next);
+    }
     if (dirty) {
       try {
         save();
       } catch {
         /* Recording and stop controls must remain available. */
       }
-    }
-    for (const job of jobs.values()) if (job.end && now >= job.end) stop(job);
-    for (const [key, plan] of plans) {
-      const { start, end } = plan.config;
-      if (end && now >= end) remove(key);
-      else if (
-        !jobs.has(key) &&
-        now >= start &&
-        now >= plan.next &&
-        plan.status !== "checking"
-      )
-        void probe(key, plan);
     }
   }
   function shutdown() {
@@ -198,6 +199,7 @@ async function runManager() {
       return {
         online: !stopping,
         supportsAdaptive: true,
+        checks: checks.settings,
         jobs: [...jobs.values()].map(({ child, ...job }) => job),
         interrupted: [...interrupted],
         plans: [...plans].map(([key, p]) => ({
@@ -206,6 +208,10 @@ async function runManager() {
         })),
       };
     if (stopping) return { error: "Bộ ghi đang dừng" };
+    if (command === "checks") {
+      checks.settings = saveChecks(data);
+      return checks.settings;
+    }
     if (command === "stop") {
       const job = [...jobs.values()].find((j) => j.id === data);
       if (!job) return { error: "Phiên đã kết thúc" };
@@ -239,12 +245,18 @@ async function runManager() {
     if (jobs.has(key) || plans.has(key))
       return { error: "Kênh này đang ghi hoặc đã có lịch" };
     if (data.mode === "now") return record(data);
+    // Only a newly enabled auto plan bypasses the shared queue.
+    if (data.mode === "auto") data.lastCheck = Date.now();
     add(data);
     try {
       save();
     } catch {
       plans.delete(key);
       throw Error("Không lưu được lịch ghi");
+    }
+    if (data.mode === "auto") {
+      checks.started(data.lastCheck);
+      void probe(key, plans.get(key));
     }
     return {};
   }
@@ -272,6 +284,8 @@ async function runManager() {
   await once(server, "listening");
   if (existsSync(file))
     for (const config of JSON.parse(readFileSync(file, "utf8"))) add(config);
+  for (const { config } of plans.values())
+    if (config.lastCheck) checks.last = Math.max(checks.last, config.lastCheck);
   const timer = setInterval(tick, 1000);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
     process.on(signal, shutdown);

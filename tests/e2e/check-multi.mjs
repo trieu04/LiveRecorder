@@ -239,6 +239,13 @@ try {
   assert.equal(await p.inputValue("#accounts"), "@offline");
   await p.click("#closeDialog");
   await p.click("[data-timer=offline]");
+  assert.deepEqual(await p.locator("#quality option").allTextContents(),
+    ["FULL_HD", "HD", "SD1", "SD2"]);
+  assert.equal(await p.isChecked("#adaptive"), false);
+  await p.check("#adaptive");
+  await p.selectOption("#quality", "low");
+  assert.ok(await p.isHidden("#adaptive"));
+  await p.selectOption("#quality", "hd");
   assert.equal(await p.inputValue("#accounts"), "@offline");
   assert.ok(await p.isChecked('input[value="timer"]'));
   await p.check("#limitTime");

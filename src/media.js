@@ -15,17 +15,25 @@ export function parseQuality(value = "best") {
   return value;
 }
 
+const tiers = ["FULL_HD1", "HD1", "SD1", "SD2"];
+const rank = { best: 0, hd: 1, sd: 2, low: 3, audio: 3 };
+const validUrl = (url) => /^https?:\/\//.test(url);
+
+export function adaptiveSources(stream, quality) {
+  const urls = stream.flv_pull_url ?? {};
+  return [...new Set(tiers.slice(rank[quality]).map(key => urls[key]).filter(validUrl))];
+}
+
 export function selectSource(stream, quality) {
   const urls = stream.flv_pull_url ?? {};
-  const order = ["FULL_HD1", "HD1", "SD1", "SD2"];
-  const start = { best: 0, hd: 1, sd: 2, low: 3, audio: 3 }[quality];
+  const start = rank[quality];
   // Prefer a lower tier before falling back to a higher one.
-  const tiers = [...order.slice(start), ...order.slice(0, start).reverse()];
+  const preferred = [...tiers.slice(start), ...tiers.slice(0, start).reverse()];
   return [
-    ...tiers.map((key) => urls[key]),
+    ...preferred.map((key) => urls[key]),
     ...Object.values(urls),
     stream.hls_pull_url,
-  ].find((u) => /^https?:\/\//.test(u));
+  ].find(validUrl);
 }
 
 export function parseInterval(value = "30") {

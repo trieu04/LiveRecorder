@@ -3202,3 +3202,29 @@ button.pinChannel[aria-pressed="true"] {
   letter-spacing: normal;
   color: var(--muted);
 }
+
+.adaptiveOption {
+  grid-column: 1 / -1;
+  margin-top: 14px;
+}
+#preferences .adaptiveOption label,
+#recordForm .adaptiveOption label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+.adaptiveOption input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--p);
+}
+.adaptiveOption small {
+  display: block;
+  padding-left: 24px;
+}

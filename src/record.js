@@ -1,11 +1,13 @@
 import { TikTokLiveConnection } from "tiktok-live-connector";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { AdaptiveQuality } from "./adaptive.js";
+import { basename, dirname, join } from "node:path";
 import { recordingRoot } from "./storage.js";
 import { journal, analyze, types } from "./analysis.js";
 
-import { roomImages, prepare, parseInterval, firstFrameArgs, parseQuality, selectSource } from "./media.js";
+import { roomImages, prepare, parseInterval, firstFrameArgs, parseQuality, adaptiveSources, selectSource } from "./media.js";
 const arg = process.argv[2];
 if (arg === "--analyze" && process.argv[3]) {
   console.log(await analyze(process.argv[3]));
@@ -19,10 +21,10 @@ const name = arg?.match(
   /^(?:https:\/\/(?:www\.)?tiktok\.com\/)?@?([\w.]+)(?:\/live\/?(?:\?.*)?)?$/,
 )?.[1];
 if (!name) {
-  console.error("pnpm start @username [interval] [best|hd|sd|low|audio|none] | pnpm start --analyze <folder>");
+  console.error("pnpm start @username [interval] [best|hd|sd|low|audio|none] [--adaptive] | pnpm start --analyze <folder>");
   process.exit(2);
 }
-const dir =
+let dir =
   process.env.LIVE_RECORDER_DIR ??
   mkdtempSync(
     join(
@@ -31,14 +33,14 @@ const dir =
     ),
   );
 console.log(dir);
-const log = journal(dir, quality);
+let log = journal(dir, quality);
 const live = new TikTokLiveConnection(name, { processInitialData: false });
-const output = join(dir, audioOnly ? "audio.m4a" : "video.mkv");
+let output = join(dir, audioOnly ? "audio.m4a" : "video.mkv");
 const images = new AbortController();
 let connected = false;
-let mediaTask,
-  mediaTimer,
-  writing = true;
+let mediaTask, mediaTimer, watchdog, restart, adaptive, room;
+let part = { writing: true };
+const saving = new Set();
 let child,
   timer,
   stopping = false,
@@ -48,6 +50,8 @@ async function finish(reason, failed = false) {
   if (stopping) return;
   stopping = true;
   images.abort();
+  clearInterval(watchdog);
+  clearTimeout(restart);
   clearInterval(timer);
   if (
     child &&
@@ -61,7 +65,7 @@ async function finish(reason, failed = false) {
     await closed;
     clearTimeout(timeout);
   }
-  writing = false;
+  part.writing = false;
   clearInterval(mediaTimer);
   const missing = dataOnly
     ? !connected
@@ -69,14 +73,15 @@ async function finish(reason, failed = false) {
   log("stop", { reason });
   live.disconnect().catch(() => {});
   if (!missing && !dataOnly && !audioOnly) await (mediaTask ?? startMedia());
+  await Promise.all(saving);
   console.log(reason, await analyze(dir));
   if (missing) console.error("Chưa ghi được phiên LIVE.");
   process.exit(failed || missing || disconnected ? 1 : 0);
 }
-function startMedia() {
-  return prepare(dir, interval, () => writing).catch((err) => {
+function startMedia(current = part, journalLog = log) {
+  return prepare(dir, interval, () => current.writing).catch((err) => {
     console.error("Lỗi tạo bản phát hoặc ảnh", err.message);
-    log("mediaError");
+    journalLog("mediaError");
   });
 }
 if (process.send) process.on("disconnect", () => finish("recorderExit"));
@@ -105,12 +110,13 @@ try {
   if (!stopping) {
     const info = roomInfo?.data ?? roomInfo ?? {};
     connected = true;
-    log("connected", {
+    room = {
       roomId,
       displayName: info.owner?.nickname,
       viewerCount: info.user_count,
       totalLikeCount: info.like_count,
-    });
+    };
+    log("connected", room);
     timer = setInterval(() => log("sample"), 5000);
     roomImages(dir, info, quality, images.signal, name).catch(() => {
       console.warn("Không lưu được ảnh phiên LIVE.");
@@ -141,6 +147,40 @@ function startCapture(info) {
         stdio: ["ignore", "pipe", "ignore"],
       },
     ).trim();
+  if (process.argv.includes("--adaptive") && !audioOnly && quality !== "low") {
+    const sources = adaptiveSources(info.stream_url ?? {}, quality);
+    if (sources.length > 1) adaptive = new AdaptiveQuality(sources);
+  }
+  capture(url);
+}
+
+// Each resolution gets its own MKV and HLS playlist. The library groups them
+// by roomId, while the interaction connection stays open across switches.
+function rotate(reason) {
+  const previous = dir;
+  const next = mkdtempSync(join(dirname(dir), name + "-" +
+    new Date().toISOString().replaceAll(":", "-") + "-"));
+  part.writing = false;
+  clearInterval(mediaTimer);
+  log("stop", { reason });
+  const media = mediaTask ?? (statSync(output, { throwIfNoEntry: false })?.size
+    ? startMedia() : Promise.resolve());
+  const task = media.then(() => analyze(previous))
+    .catch(() => console.warn("Không tổng kết được đoạn ghi trước."))
+    .finally(() => saving.delete(task));
+  saving.add(task);
+  dir = next;
+  output = join(dir, "video.mkv");
+  part = { writing: true };
+  mediaTask = undefined;
+  log = journal(dir, quality);
+  log("connected", { roomId: room.roomId, displayName: room.displayName });
+  process.send?.({ part: basename(dir) });
+  capture();
+}
+
+function capture(url) {
+  if (adaptive) url = adaptive.begin(performance.now());
   log(audioOnly ? "audioStart" : "videoStart");
   child = spawn(
     "ffmpeg",
@@ -148,6 +188,7 @@ function startCapture(info) {
       "-nostdin",
       "-loglevel",
       "error",
+      ...(adaptive ? ["-progress", "pipe:3"] : []),
       "-rw_timeout",
       "30000000",
       "-user_agent",
@@ -162,10 +203,39 @@ function startCapture(info) {
       output,
       ...firstFrameArgs(dir, interval),
     ],
-    { stdio: "ignore" },
+    { stdio: adaptive ? ["ignore", "ignore", "ignore", "pipe"] : "ignore" },
   );
   child.on("error", () => finish("Không khởi chạy được ffmpeg", true));
-  child.on("close", (code) => finish("ffmpeg exit " + code, code !== 0));
+  let change, force;
+  if (adaptive) {
+    const progress = createInterface({ input: child.stdio[3] });
+    progress.on("line", line => {
+      if (line.startsWith("out_time_us="))
+        adaptive.progress(Number(line.slice(12)) / 1000, performance.now());
+    });
+    watchdog = setInterval(() => {
+      change = adaptive.check(performance.now());
+      if (!change) return;
+      clearInterval(watchdog);
+      child.kill("SIGINT");
+      force = setTimeout(() => child.kill("SIGKILL"), 3000);
+    }, 1000);
+  }
+  child.on("close", (code) => {
+    clearTimeout(force);
+    clearInterval(watchdog);
+    if (stopping) return;
+    if (!adaptive) return finish("ffmpeg exit " + code, code !== 0);
+    change ??= adaptive.retry();
+    if (change === "exhausted") return finish("adaptiveFailed", true);
+    restart = setTimeout(() => {
+      try {
+        rotate(change);
+      } catch {
+        finish("adaptiveFailed", true);
+      }
+    }, change === "reconnect" ? 3000 : 0);
+  });
   if (audioOnly) return;
   mediaTimer = setInterval(() => {
     if (statSync(output, { throwIfNoEntry: false })?.size > 65536) {

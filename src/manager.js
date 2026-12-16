@@ -106,7 +106,7 @@ async function runManager() {
     const id = basename(dir);
     const child = spawn(
       process.execPath,
-      ["src/record.js", name, String(interval), quality],
+      ["src/record.js", name, String(interval), quality, ...(config.adaptive ? ["--adaptive"] : [])],
       {
         env: { ...process.env, LIVE_RECORDER_DIR: dir },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -114,6 +114,9 @@ async function runManager() {
     );
     const job = { ...config, child, stopping: false, id };
     jobs.set(key, job);
+    child.on("message", (message) => {
+      if (message?.part) job.id = message.part;
+    });
     console.log("Đang kết nối @" + name);
     child.once("error", () => interrupted.add(id));
     child.once("close", (code) => {
@@ -190,6 +193,7 @@ async function runManager() {
     if (command === "list")
       return {
         online: !stopping,
+        supportsAdaptive: true,
         jobs: [...jobs.values()].map(({ child, ...job }) => job),
         interrupted: [...interrupted],
         plans: [...plans].map(([key, p]) => ({
@@ -216,8 +220,8 @@ async function runManager() {
       if (plan?.config.mode !== "auto" || data.mode !== "auto")
         return { error: "Kênh không còn bật tự ghi" };
       const previous = plan.config;
-      const { quality, interval, end } = data;
-      plan.config = { ...previous, quality, interval, end };
+      const { quality, interval, end, adaptive } = data;
+      plan.config = { ...previous, quality, interval, end, adaptive };
       try {
         save();
       } catch {

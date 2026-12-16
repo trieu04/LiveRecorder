@@ -331,9 +331,11 @@ const server = createServer(async (req, res) => {
       }
       try {
         const timing = schedule(url.searchParams);
+        const adaptive = ["best", "hd", "sd"].includes(quality) &&
+          url.searchParams.get("adaptive") === "true";
         if (editing) {
           const result = await requestManager("updateAuto", {
-            name, quality, interval, ...timing,
+            name, quality, adaptive, interval, ...timing,
           });
           return send(result, result.error ? 409 : 200);
         }
@@ -343,6 +345,7 @@ const server = createServer(async (req, res) => {
         const result = await requestManager("start", {
           name,
           quality,
+          adaptive,
           interval,
           disk,
           folder,
@@ -386,17 +389,18 @@ const server = createServer(async (req, res) => {
             "Content-Type": "application/vnd.apple.mpegurl",
             "Cache-Control": "no-store",
           });
-          return res.end(continuous(parts, group.videoIds.includes(group.activeId)));
+          return res.end(continuous(parts, group.videoIds.includes(group.activeId) || jobs.get(group.activeId)?.adaptive));
         }
         return send({
           ids,
           supportsQuality: true,
+          supportsAdaptive: !!snapshot.supportsAdaptive,
           active: [...jobs.keys()],
           recorderOnline: snapshot.online,
           plans: snapshot.plans,
           recordingConfigs: Object.fromEntries(
-            snapshot.jobs.map(({ id, mode, start, end, quality, interval, disk, folder }) =>
-              [id, { mode, start, end, quality, interval, disk, folder }],
+            snapshot.jobs.map(({ id, mode, start, end, quality, adaptive, interval, disk, folder }) =>
+              [id, { mode, start, end, quality, adaptive, interval, disk, folder }],
             ),
           ),
           deadlines: Object.fromEntries(

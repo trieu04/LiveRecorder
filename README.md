@@ -52,18 +52,22 @@ Chạy `node tests/e2e/check.mjs` khi máy chủ đang mở ở cổng mặc đ�
 
 ## Chất lượng ghi
 
-Chọn **Chất lượng ghi** trong **Ghi phiên mới**. Mọi kênh trong cùng lượt ghi dùng chung lựa chọn. Với CLI, truyền chất lượng sau số giây giữa các ảnh, ví dụ `pnpm start @username 30 sd` hoặc `pnpm start @username 0 none`.
+Chọn **Chất lượng video** trong **Ghi phiên mới**. Mọi kênh trong cùng lượt ghi dùng chung lựa chọn. Với CLI, truyền chất lượng sau số giây giữa các ảnh, ví dụ `pnpm start @username 30 sd` hoặc `pnpm start @username 0 none`.
 
 | Giá trị | Nội dung lưu cùng tương tác và thống kê |
 |---|---|
-| `best` | Video ở mức cao nhất có sẵn (mặc định) |
-| `hd` | Ưu tiên luồng HD1 |
+| `best` | Ưu tiên FULL_HD (mặc định) |
+| `hd` | Ưu tiên HD |
 | `sd` | Ưu tiên luồng SD1 |
-| `low` | Ưu tiên mức thấp nhất (SD2) |
+| `low` | Ưu tiên SD2 |
 | `audio` | Chỉ lưu âm thanh gốc vào audio.m4a, tải trong **Tệp gốc** |
 | `none` | Lưu tương tác và thống kê, không ghi video hay âm thanh |
 
 Ứng dụng sao chép luồng TikTok, không thay đổi độ phân giải hay mã hóa lại video và âm thanh. Khi thiếu mức đã chọn, ứng dụng ưu tiên mức thấp hơn gần nhất, sau đó mới chọn mức cao hơn có sẵn. Nếu chỉ có một nguồn, các mức video dùng chung nguồn đó. Hai chế độ không ghi video đều tắt chụp ảnh định kỳ và phát lại trên web. Chế độ âm thanh vẫn có thể tải luồng chứa hình. Phiên chỉ dữ liệu kết thúc khi mất kết nối tương tác.
+
+**Tự điều chỉnh chất lượng** mặc định tắt. Bật khi ghi, hoặc dùng `pnpm start @username 30 best --adaptive`. Bộ ghi chỉ đổi giữa các URL FLV riêng biệt có sẵn lúc kết nối, theo thứ tự FULL_HD → HD → SD1 → SD2, bắt đầu từ mức đã chọn. Nếu có ít hơn hai mức phù hợp, bộ ghi dùng cách chọn nguồn thông thường. Tên luồng không đảm bảo độ phân giải cụ thể.
+
+Sau giai đoạn khởi động, nếu tốc độ ghi dưới 80% thời gian thực trong hai lần đo 10 giây liên tiếp, bộ ghi hạ một mức. Khi không có tiến triển trong 15 giây hoặc FFmpeg thoát, bộ ghi hạ mức hoặc kết nối lại ở mức cuối, tối đa 5 lần liên tiếp. Sau ít nhất 90 giây ổn định, bộ ghi thử tăng một mức. Mỗi lần đổi tạo tệp riêng trong cùng LIVE và có thể mất vài giây nội dung. Kết nối tương tác vẫn được giữ nếu còn hoạt động.
 
 Khi kết nối, ứng dụng lưu tên hiển thị và avatar chủ kênh nếu TikTok cung cấp. Bạn có thể tìm phiên theo tên hiển thị, @username hoặc ID phòng. Web và bộ ghi dùng chung bộ nhớ đệm tên và avatar theo @username trong `.recorder/accounts/` trên máy, kể cả khi lưu bản ghi trên ổ ngoài. Dữ liệu được dùng lại trong 7 ngày sau khi tải, kể cả khi khởi động lại ứng dụng. Khi kết nối LIVE, bộ ghi cập nhật tên từ thông tin phòng mà không cần gọi thêm TikTok và sao chép avatar vào phiên ghi. Mỗi phiên giữ ảnh bìa riêng.
 

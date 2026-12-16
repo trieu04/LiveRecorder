@@ -432,10 +432,10 @@
             <div>
               <label for="quality">Chất lượng video</label>
               <select id="quality">
-                <option value="best">Cao nhất có sẵn</option>
-                <option value="hd">Ưu tiên HD</option>
-                <option value="sd">Ưu tiên SD</option>
-                <option value="low">Thấp nhất có sẵn</option>
+                <option value="best">FULL_HD</option>
+                <option value="hd">HD</option>
+                <option value="sd">SD1</option>
+                <option value="low">SD2</option>
               </select>
             </div>
             <div>
@@ -455,6 +455,9 @@
             <small id="intervalHelp"
               >Chụp từ đầu phiên. Nhập 0 để tắt chụp ảnh.</small
             >
+            <div class="adaptiveOption">
+              <label><input type="checkbox" id="adaptive" />Tự điều chỉnh chất lượng</label>
+            </div>
           </div>
         </fieldset>
         <div id="err" role="alert"></div>

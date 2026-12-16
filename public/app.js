@@ -1512,8 +1512,8 @@ function channelHTML(item) {
   let details = "";
   if (plan) {
     const quality = {
-      none: "Chỉ dữ liệu", audio: "Âm thanh", best: "Video cao nhất",
-      hd: "Video HD", sd: "Video SD", low: "Video thấp nhất",
+      none: "Chỉ dữ liệu", audio: "Âm thanh", best: "FULL_HD",
+      hd: "HD", sd: "SD1", low: "SD2",
     }[plan.quality] || "Video";
     const statusText = !auto && plan.start > Date.now()
       ? "Từ " + localTime(plan.start)
@@ -1950,6 +1950,11 @@ function confirmStop(k) {
 }
 $("record").innerHTML = icon("plus") + "Ghi phiên mới";
 $("record").onclick = () => openRecorder();
+const adaptiveUnavailable = "Khi ghi xong, hãy khởi động lại bộ ghi và máy chủ web để dùng tự điều chỉnh chất lượng.";
+function updateAdaptive(input, quality) {
+  input.closest(".adaptiveOption").hidden = input.disabled =
+    !["best", "hd", "sd"].includes(quality);
+}
 function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   const title = readOnly ? "Cấu hình đang ghi @" + initialChannel
     : plan ? "Cấu hình tự ghi @" + initialChannel : "Ghi TikTok LIVE";
@@ -1981,8 +1986,11 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     form.querySelector("footer button i, footer button svg").outerHTML = icon("check");
     icons();
   }
+  $("adaptive").checked = !!plan?.adaptive;
+  quality.onchange = updateMode;
   function updateMode() {
     const mode = form.elements.mode.value;
+    updateAdaptive($("adaptive"), mode === "video" ? quality.value : mode);
     $("captureSettings").hidden =
       $("interval").disabled =
       quality.disabled =
@@ -2112,6 +2120,11 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     if (btn.disabled) return;
     const mode = form.elements.mode.value;
     const selectedQuality = mode === "video" ? quality.value : mode;
+    const adaptive = !$("adaptive").disabled && $("adaptive").checked;
+    if (adaptive && !state.supportsAdaptive) {
+      $("err").textContent = adaptiveUnavailable;
+      return;
+    }
     if (selectedQuality !== "best" && !state.supportsQuality) {
       $("err").textContent =
         "Máy chủ chưa hỗ trợ chọn chất lượng. Khi các phiên đã kết thúc, hãy khởi động lại máy chủ và tải lại trang.";
@@ -2143,6 +2156,7 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     timingParams.set("name", account);
     timingParams.set("interval", $("interval").disabled ? "0" : $("interval").value);
     timingParams.set("quality", selectedQuality);
+    timingParams.set("adaptive", adaptive);
     try {
       await api((plan ? "/updateAuto?" : "/start?") + timingParams, true);
       if (form.isConnected && modal.open) {

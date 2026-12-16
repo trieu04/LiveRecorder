@@ -311,7 +311,7 @@ const server = createServer(async (req, res) => {
       if ((!editing && path !== "/start") || !name)
         return send({ error: "Tên tài khoản không hợp lệ" }, 400);
       if (
-        !editing && [...jobs.values()].some(
+        [...jobs.values()].some(
           (j) => j.name.toLowerCase() === name.toLowerCase(),
         )
       )
@@ -369,18 +369,15 @@ const server = createServer(async (req, res) => {
             (s) => s.id === url.searchParams.get("id"),
           );
           if (!group) return send({}, 404);
-          const playable = group.sources.filter(
-            (s) => s.id !== group.activeId || s.playMs,
-          );
           const parts = await Promise.all(
-            playable.map((s) => playlist(index.get(s.id).dir, s.id)),
+            group.videoIds.map((id) => playlist(index.get(id).dir, id)),
           );
           if (!parts.length || parts.some((p) => !p.ms)) return send({}, 409);
           res.writeHead(200, {
             "Content-Type": "application/vnd.apple.mpegurl",
             "Cache-Control": "no-store",
           });
-          return res.end(continuous(parts, !!group.activeId));
+          return res.end(continuous(parts, group.videoIds.includes(group.activeId)));
         }
         return send({
           ids,
@@ -388,6 +385,11 @@ const server = createServer(async (req, res) => {
           active: [...jobs.keys()],
           recorderOnline: snapshot.online,
           plans: snapshot.plans,
+          recordingConfigs: Object.fromEntries(
+            snapshot.jobs.map(({ id, mode, start, end, quality, interval, disk, folder }) =>
+              [id, { mode, start, end, quality, interval, disk, folder }],
+            ),
+          ),
           deadlines: Object.fromEntries(
             snapshot.jobs.map((j) => [j.id, j.end]),
           ),

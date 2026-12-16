@@ -277,6 +277,10 @@ try {
   await p.click("#record");
   await p.fill("#accounts", "@online");
   await p.check('input[value="auto"]');
+  await p.selectOption("#quality", "sd");
+  await p.fill("#interval", "15");
+  await p.check("#limitTime");
+  await p.fill("#endAt", "2099-01-01T11:00");
   await p.click("form button[type=submit]");
   await p.waitForSelector("#favoriteGrid [data-cancel=online]");
   assert.equal(await p.innerText("#favoriteCount"), "4");
@@ -304,23 +308,20 @@ try {
   assert.equal(await firstPin.getAttribute("data-pin"), "online");
   await p.click("#closeDialog");
   await p.click("#favoriteGrid [data-configure=online]");
-  await p.selectOption("#quality", "sd");
-  await p.fill("#interval", "15");
-  await p.check("#limitTime");
-  await p.fill("#endAt", "2099-01-01T11:00");
-  await p.click("#recordForm button[type=submit]");
-  await p.locator("#favoriteGrid").getByText("Video SD · Ảnh mỗi 15 giây").waitFor();
-  await p.locator(".channel").filter({ hasText: "@online" }).locator(".deadline").waitFor();
-  const edited = await listingNow();
-  assert.ok(edited.active.includes(activeId));
-  assert.equal(edited.deadlines[activeId], new Date("2099-01-01T11:00").getTime());
-  await p.click("[data-configure=online]");
+  assert.ok(await p.isChecked('input[value="auto"]'));
+  assert.equal(await p.locator("#recordForm :is(input, select, button):enabled").count(), 0);
+  assert.ok(await p.isDisabled("#recordForm button[type=submit]"));
   assert.equal(await p.inputValue("#interval"), "15");
   assert.equal(await p.inputValue("#quality"), "sd");
   assert.equal(await p.inputValue("#endAt"), "2099-01-01T11:00");
   await p.click("#closeDialog");
   const post = (path) =>
     fetch(url + path, { method: "POST", headers: { "X-Recorder": "1" } });
+  assert.equal((await post("/updateAuto?name=online&when=auto&quality=none")).status, 409);
+  const unchanged = await listingNow();
+  assert.ok(unchanged.active.includes(activeId));
+  assert.equal(unchanged.deadlines[activeId], new Date("2099-01-01T11:00").getTime());
+  assert.equal(unchanged.recordingConfigs[activeId].quality, "sd");
   const start = Date.now() + 2300;
   assert.equal(
     (
@@ -359,6 +360,10 @@ try {
   assert.equal(await beforeStart.evaluate((card) => card.isConnected), true);
   assert.equal(await quick.count(), 1);
   assert.equal(await quick.locator(".end").count(), 1);
+  await quick.locator("[data-configure=quick]").click();
+  assert.ok(await p.isChecked('input[value="now"]'));
+  assert.ok(await p.isDisabled("#recordForm button[type=submit]"));
+  await p.click("#closeDialog");
   assert.ok((await listingNow()).active.some((id) => id.startsWith("quick-")));
   recorder.kill("SIGINT");
   await once(recorder, "close");

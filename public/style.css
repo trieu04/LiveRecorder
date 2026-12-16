@@ -2642,8 +2642,8 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
 #channelLists [data-forget] {
   color: #9f2b44;
 }
-#recordForm.editAuto label[for="accounts"],
-#recordForm.editAuto #accounts,
+#recordForm:is(.viewRecording, .editAuto) label[for="accounts"],
+#recordForm:is(.viewRecording, .editAuto) #accounts,
 #recordForm.editAuto fieldset:first-of-type .recordModes {
   display: none;
 }
@@ -2730,7 +2730,11 @@ dialog:has(#recordForm, #channelManager) #closeDialog:hover {
   color: #5735cf;
   box-shadow: inset 0 0 0 0.5px var(--p);
 }
-#recordForm .recordModes label:hover {
+#recordForm.viewRecording .recordModes label,
+#recordForm.viewRecording #endToggle {
+  cursor: default;
+}
+#recordForm:not(.viewRecording) .recordModes label:hover {
   border-color: var(--p);
 }
 .recordModes label:has(:focus-visible) {

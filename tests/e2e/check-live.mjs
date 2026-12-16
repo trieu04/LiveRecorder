@@ -348,6 +348,33 @@ try {
   await p.click(".trash");
   assert.equal(await p.locator(".eraseList p").count(), 3);
   await p.click("#cancelErase");
+  // A data-only recording before the videos belongs to the same room.
+  const journal = join(root, "recordings", "test-2026-12-14T09-59-50.000Z-aaaaaa");
+  await mkdir(journal);
+  await writeFile(join(journal, "summary.json"), "{}");
+  await writeFile(
+    join(journal, "events.jsonl"),
+    [
+      { type: "connected", roomId: "7719136008813546261", ms: 0 },
+      { type: "chat", comment: "Journal", ms: 5000 },
+      { type: "stop", ms: 10000 },
+    ].map((r) => JSON.stringify({
+      ...r, connected: true, quality: "none",
+      at: new Date(Date.UTC(2026, 11, 14, 9, 59, 50) + r.ms).toISOString(),
+    })).join("\n") + "\n",
+  );
+  await p.goto("http://127.0.0.1:17464");
+  await p.waitForSelector(".session");
+  assert.equal(await p.locator(".session").count(), 1);
+  assert.match(await p.innerText(".session"), /Đã nối 4 lần ghi/);
+  await p.click(".replay");
+  await p.waitForFunction(() => document.querySelector("video").readyState >= 2);
+  await p.click("#sourceTab");
+  await p.locator("#chapters button").nth(2).click();
+  await p.waitForFunction(() => document.querySelector("video").currentTime === 3);
+  assert.match(await p.innerText("#position"), /00:00:13/);
+  await p.locator("#chapters button").first().click();
+  assert.match(await p.innerText("#position"), /00:00:00/);
   assert.deepEqual(errors, []);
   console.log(
     "Joined playback, real timestamps, chapter settings, feed and original file checks passed",

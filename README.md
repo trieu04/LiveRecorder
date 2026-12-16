@@ -90,7 +90,7 @@ Trong **Ghi phiên mới**, chọn một trong ba chế độ. Các mốc giờ 
 - **Hẹn giờ** bắt đầu kiểm tra từ ngày giờ đã chọn. Nếu kênh chưa LIVE, bộ ghi chờ phiên LIVE đầu tiên. Lịch dùng một lần.
 - **Tự động** kiểm tra ngay và tiếp tục theo dõi sau khi mỗi phiên kết thúc. **Tắt tự ghi** giữ phiên hiện tại và ngừng theo dõi các phiên sau. **Dừng** kết thúc cả phiên đang ghi và chế độ tự ghi.
 
-Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem thẻ kênh trong **Thư viện** để kiểm tra hoặc hủy lịch. Với kênh tự ghi, chọn **Cấu hình** để chỉnh nội dung ghi, chất lượng, chu kỳ chụp và giờ dừng. Giờ dừng áp dụng ngay cho phiên đang ghi. Các thay đổi còn lại áp dụng từ phiên kế tiếp. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
+Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem thẻ kênh trong **Thư viện** để kiểm tra hoặc hủy lịch. Khi đang ghi, nút **Cấu hình** chỉ cho xem thông số của lần ghi hiện tại. Khi kênh tự ghi đang chờ LIVE, bạn có thể chỉnh nội dung ghi, chất lượng, chu kỳ chụp và giờ dừng. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
 
 Bộ ghi kiểm tra khoảng một phút một lần nên có thể bỏ lỡ phần đầu hoặc phiên rất ngắn. Giữ máy thức, kết nối mạng và ổ lưu. Khi tắt máy, phiên đang ghi sẽ gián đoạn. Chạy lại `pnpm run recorder` để khôi phục lịch còn hiệu lực từ `.recorder/plans.json`.
 
@@ -155,7 +155,7 @@ FFmpeg trích âm thanh cục bộ từ video.mkv. ShazamKit gửi dấu vân ta
 
 ### Quản lý phiên live bị gián đoạn
 
-- Thư viện tự nhóm các video theo tài khoản và mã phòng TikTok trong sự kiện `connected`. Các bản ghi có mã phòng khác nhau hoặc thiếu mã xác thực, bản ghi chỉ có âm thanh và nhật ký riêng vẫn được liệt kê độc lập.
+- Thư viện gộp các lần ghi cùng tài khoản và ID phòng TikTok thành một phiên ngay khi nhận sự kiện `connected`, kể cả khi đang ghi, chỉ ghi âm hoặc chỉ ghi dữ liệu. Mỗi lần ghi vẫn có thư mục riêng và có thể nằm trên ổ khác. Các lần ghi thiếu ID phòng hoặc có ID phòng khác nhau được hiển thị riêng.
 - Trong **Phòng xem**, trình phát nối các lần ghi theo thứ tự bắt đầu, bỏ qua thời gian không có video. Chọn **Lần ghi** để xem từng mốc nối và khoảng thời gian bị thiếu. Hàng **Đoạn ghi** hiển thị các mốc chia đoạn hoặc các lần ghi theo tab đang chọn. Những lần ghi liền nhau tạo thành một dải liên tục. Khoảng thiếu hình được để trống theo thời gian thực, ước tính từ giờ bắt đầu ghi và thời lượng HLS. Rê chuột vào khoảng trống để xem thời gian bị thiếu. Nếu chưa có bản phát, dùng nút tạo bản phát trong trình xem.
 - **Đoạn** chia riêng từng lần ghi thành các phần 10 phút. Nét đứt ngắn trên hàng Đoạn ghi phân cách các phần trong cùng một lần ghi. Bấm **10 phút / đoạn** để đổi từ 1 đến 999 phút cho toàn thư viện trên trình duyệt này. Mỗi đoạn có mốc phát, giờ thực và số tương tác. Có thể lọc lịch sử theo đoạn đang xem.
 - Timeline dùng chung trục thời gian cho ảnh, các mẫu nhạc ShazamKit và tương tác. Mỗi hàng biểu đồ có thang riêng. Rê chuột để xem trước mốc thời gian, bấm hoặc kéo để tua. Phím trái/phải dịch một giây, giữ Shift để dịch 10 giây. Dùng nút thu phóng để xem chi tiết và bấm số lần phóng để xem lại toàn bộ phiên.

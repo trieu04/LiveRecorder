@@ -931,14 +931,7 @@ function wallTime(ms) {
 }
 async function readLive(k) {
   const live = currentLive(k);
-  // Keep the previous material playable while the next HLS playlist starts.
-  const sources = sourcesOf(live).filter(
-    (s) =>
-      !live.sources ||
-      live.sources.length === 1 ||
-      s.id !== live.activeId ||
-      s.playMs,
-  );
+  const sources = sourcesOf(live);
   if (!sources.length) throw Error("Phiên không còn trên ổ lưu");
   const data = await Promise.all(
     sources.map(async (s) => {
@@ -948,7 +941,7 @@ async function readLive(k) {
       if (
         sources.length > 1 &&
         s.id !== live.activeId &&
-        item.media.ready &&
+        (item.media.ready || !s.video) &&
         !item.media.busy
       )
         loadedParts.set(key, item);
@@ -961,19 +954,23 @@ async function readLive(k) {
     frames = [],
     segments = [],
     files = [];
-  let offset = 0;
+  // Journal time includes every recording. HLS time only advances for video.
+  let offset = 0, videoOffset = 0;
   for (const [i, item] of data.entries()) {
     const s = sources[i],
       m = item.media;
-    const start = item.rows.find((r) => r.type === "videoStart");
+    const hasVideo = live.videoIds.includes(s.id);
+    const start = hasVideo && item.rows.find((r) => r.type === "videoStart");
+    const first = item.rows.find((r) => r.at);
     const lead = start?.ms || 0;
-    const length = s.playMs || Math.max(0, s.ms - lead);
+    const length = s.playMs || Math.max(1, s.ms - lead);
     segments.push({
       id: s.id,
       offset,
       length,
-      start: Date.parse(start?.at) || s.started + lead,
-      ready: m.ready,
+      start: Date.parse(start?.at) || (first ? Date.parse(first.at) - first.ms : s.started) + lead,
+      videoOffset: hasVideo ? videoOffset : null,
+      ready: !!s.playMs && m.ready,
       interval: m.interval,
       tracks: m.music?.tracks ?? {},
     });
@@ -987,15 +984,16 @@ async function readLive(k) {
       if (local < length)
         frames.push({ file: f, ms: offset + local, id: s.id });
     }
+    if (hasVideo) videoOffset += length;
     offset += length;
   }
   rows.push({ type: "end", ms: offset });
-  const ready = segments.every((p) => p.ready && p.length);
+  const ready = videoOffset > 0 && segments.every((p) => p.videoOffset === null || p.ready);
   return {
     rows,
     parts: segments,
     files,
-    available: files[0].available,
+    available: [...new Set(files.flatMap((f) => f.available))],
     media: {
       ready,
       frames,
@@ -1163,13 +1161,23 @@ function ownerAvatar(user) {
     : "";
   return `<b class="owner" aria-hidden="true">${esc(user[0].toUpperCase())}${img}</b>`;
 }
-function thumb(s) {
-  const [symbol, label] = s.quality === "audio"
-    ? ["headphones", "Âm thanh"]
-    : s.quality === "none"
-      ? ["file-text", "Chỉ dữ liệu"]
-      : s.size ? ["video", "Video"] : ["video-off", "Chưa có video"];
-  const img = s.thumb
+function currentRecording(session) {
+  const sources = sourcesOf(session);
+  const active = session?.activeId && sources.find((s) => s.id === session.activeId);
+  return active || sources.at(-1);
+}
+function recordingType(session, plan) {
+  const source = plan || currentRecording(session);
+  if (!source) return null;
+  if (source.quality === "audio") return ["headphones", "Âm thanh"];
+  if (source.quality === "none") return ["file-text", "Chỉ dữ liệu"];
+  if (source.status === "failed" && !source.size) return ["video-off", "Chưa có video"];
+  return ["video", "Video"];
+}
+function thumb(s, type) {
+  if (!type) return `<div class="preview standby">${icon("radio")}</div>`;
+  const [symbol, label] = type;
+  const img = s?.thumb
     ? `<img loading="lazy" alt="" src="/media/${s.thumbId || s.id}/${s.thumb}">`
     : "";
   return `<div class="preview">${img}<span class="mediaType" title="${label}" aria-label="${label}" role="img">${icon(symbol)}</span></div>`;
@@ -1376,18 +1384,21 @@ function cardHeader(user, tools, session) {
     ${tools}
   </div>`;
 }
-function cardPreview(session, status) {
-  const content = session ? thumb(session) : `<div class="preview standby">${icon("radio")}</div>`;
+function cardPreview(session, status, type = recordingType(session)) {
+  const content = thumb(session, type);
   if (!session) return `<div class="screen">${content}${status}</div>`;
   return `<button data-open="${session.id}" class="screen" aria-label="Mở phiên @${name(session.id)} ${stamp(session)}">
     ${content}${status}<time>${time(session.ms)}</time>
   </button>`;
 }
+function liveSize(s) {
+  return currentRecording(s).quality === "none" ? "Chỉ dữ liệu" : bytes(s.size);
+}
 function liveFacts(s) {
   return `<div class="facts">
     ${icon("users")}<span title="Người xem">${fmt(s.viewers)}</span>
     ${icon("heart")}<span title="Lượt thích">${fmt(s.hearts)}</span>
-    <small>${s.quality === "none" ? "Chỉ dữ liệu" : bytes(s.size)}</small>
+    <small>${liveSize(s)}</small>
   </div>`;
 }
 function updateChannel(el, item) {
@@ -1406,8 +1417,7 @@ function updateChannel(el, item) {
   const [viewers, hearts] = el.querySelectorAll(".facts span");
   setText(viewers, fmt(session.viewers));
   setText(hearts, fmt(session.hearts));
-  setText(el.querySelector(".facts small"),
-    session.quality === "none" ? "Chỉ dữ liệu" : bytes(session.size));
+  setText(el.querySelector(".facts small"), liveSize(session));
 }
 let channelFilter = "";
 let segmentMinutes = Number(localStorage.getItem("liveMinutes"));
@@ -1488,8 +1498,8 @@ function channelHTML(item) {
   const { id: key, session, recording, plan, pinned, count, pending, error } = item;
   const auto = plan?.mode === "auto";
   const disabled = pending || state.recorderOnline === false ? "disabled" : "";
-  const configure = auto ? "Cấu hình tự ghi" : "Cấu hình ghi";
-  const settings = (!plan && !recording) || auto
+  const configure = recording ? "Xem cấu hình ghi" : auto ? "Cấu hình tự ghi" : "Cấu hình ghi";
+  const settings = recording || !plan || auto
     ? `<button class="settings" data-configure="${key}" title="${configure} @${key}" aria-label="${configure} @${key}" ${pending ? "disabled" : ""}>${icon("sliders-horizontal")}</button>` : "";
   const status = recording ? badge(session)
     : plan ? `<em class="scheduled">${icon(auto ? "repeat" : "calendar-clock")}${auto ? "Tự động" : "Hẹn giờ"}</em>`
@@ -1541,7 +1551,7 @@ function channelHTML(item) {
   card.setAttribute("aria-busy", String(!!pending));
   card.innerHTML = `
     ${cardHeader(key, settings + pinButton(key, pinned), session)}
-    ${cardPreview(session, status)}
+    ${cardPreview(session, status, item.recordingType)}
     <div class="cardDetails">${details}${error ? `<small role="alert">${esc(error)}</small>` : ""}</div>
     <div class="cardActions">${actions.join("")}</div>`;
   return card;
@@ -1562,6 +1572,7 @@ function renderFavorites(users) {
     const session = active.get(id) || latest.get(id);
     const recording = !!active.get(id);
     const item = {
+      recordingType: recordingType(session, recording ? null : plans.get(id)),
       id, recording, plan: plans.get(id), pinned: pins.has(id), count: users.get(id) || 0,
       pending: pendingActions.get(id), error: channelErrors.get(id),
     };
@@ -1668,6 +1679,13 @@ $("bookmarks").onclick = async (event) => {
   const { configure, timer, cancel, auto, start, pin } = button.dataset;
   if (pin) return togglePin(pin, $("favoriteGrid"));
   if (configure) {
+    const active = state.active.find((id) => name(id).toLowerCase() === configure);
+    if (active) {
+      const session = currentLive(active);
+      const config = state.recordingConfigs?.[session.activeId || active];
+      if (!config) return openBox("Cấu hình ghi", "<p>Chưa tải được cấu hình của lần ghi này.</p>");
+      return openRecorder(configure, config.mode, config, true);
+    }
     const plan = state.plans?.find((p) => p.name.toLowerCase() === configure && p.mode === "auto");
     return openRecorder(configure, plan ? "auto" : "now", plan);
   }
@@ -1846,6 +1864,7 @@ async function selectSession(k, params = null) {
   if (!params && !$("panel").hidden && (k === id || switching)) return;
   pendingSeek = null;
   journalSeconds = 0;
+  journalCursor = null;
   viewMode = params?.get("view") === "sources" ? "sources" : "chapters";
   if (k !== id) loadedParts.clear();
   $("search").value = $("filter").value = "";
@@ -1926,8 +1945,10 @@ function confirmStop(k) {
 }
 $("record").innerHTML = icon("plus") + "Ghi phiên mới";
 $("record").onclick = () => openRecorder();
-function openRecorder(initialChannel, when = "now", plan) {
-  openBox(plan ? "Cấu hình tự ghi @" + initialChannel : "Ghi TikTok LIVE", $("recordTemplate").innerHTML);
+function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
+  const title = readOnly ? "Cấu hình đang ghi @" + initialChannel
+    : plan ? "Cấu hình tự ghi @" + initialChannel : "Ghi TikTok LIVE";
+  openBox(title, $("recordTemplate").innerHTML);
   $("heading").insertAdjacentHTML("afterbegin", icon("radio"));
   icons();
   const form = $("recordForm"),
@@ -1936,17 +1957,18 @@ function openRecorder(initialChannel, when = "now", plan) {
   $("recordDisk").textContent = $("disk").textContent || "Trên máy";
   $("recordDisk").title = $("storage").title;
   if (plan) {
-    form.classList.add("editAuto");
+    form.classList.add(readOnly ? "viewRecording" : "editAuto");
     const video = !["audio", "none"].includes(plan.quality);
     form.elements.mode.value = video ? "video" : plan.quality;
     if (video) {
       quality.value = plan.quality;
       $("interval").value = plan.interval;
     }
-    if (plan.end) {
-      const end = new Date(plan.end);
-      $("limitTime").checked = true;
-      $("endAt").value = new Date(plan.end - end.getTimezoneOffset() * 60000)
+    for (const key of ["start", "end"]) {
+      if (!plan[key]) continue;
+      if (key === "end") $("limitTime").checked = true;
+      const date = new Date(plan[key]);
+      $(key + "At").value = new Date(plan[key] - date.getTimezoneOffset() * 60000)
         .toISOString().slice(0, 16);
     }
     $("recordDisk").textContent = plan.disk || "Trên máy";
@@ -2051,7 +2073,7 @@ function openRecorder(initialChannel, when = "now", plan) {
     $("startField").hidden = $("startAt").disabled = mode !== "timer";
     $("endField").hidden = $("endAt").disabled = !$("limitTime").checked;
     $("timingHint").textContent = plan
-      ? "Nội dung ghi và chu kỳ chụp áp dụng từ phiên tiếp theo. Giờ dừng áp dụng cả cho phiên đang ghi."
+      ? "Cấu hình áp dụng cho lần ghi tiếp theo."
       : {
       now: "Giữ terminal bộ ghi mở. Bạn có thể tắt máy chủ web.",
       timer:
@@ -2071,6 +2093,14 @@ function openRecorder(initialChannel, when = "now", plan) {
     updateSelection();
   }
   timing();
+  if (readOnly) {
+    $("timingHint").textContent = "Chỉ xem cấu hình trong khi đang ghi.";
+    $("intervalHelp").hidden = true;
+    for (const field of form.querySelectorAll("input, select, button")) field.disabled = true;
+    form.onsubmit = (event) => event.preventDefault();
+    $("closeDialog").focus();
+    return;
+  }
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = submit;
@@ -2196,7 +2226,7 @@ playbackClock.id = "playbackClock";
 video.after(playbackClock);
 video.addEventListener("timeupdate", () => {
   playbackClock.textContent =
-    fullAt(origin + video.currentTime * 1000) + " (UTC+7)";
+    fullAt(origin + timelineSeconds(video.currentTime) * 1000) + " (UTC+7)";
 });
 let playingId,
   hls,
@@ -2292,7 +2322,7 @@ function songEnd(run) {
   return Math.min(
     run.end,
     playingId === id && Number.isFinite(video.duration)
-      ? Math.round(video.duration * 1000)
+      ? Math.round(timelineSeconds(video.duration) * 1000)
       : Infinity,
   );
 }
@@ -2353,7 +2383,7 @@ function updateMusic() {
   if (!statsRange && $("scanScope").value === "range")
     $("scanScope").value = "all";
   $("scanScope").disabled = $("scanStep").disabled = busy;
-  $("identify").disabled = !ready || busy || end - start < 1;
+  $("identify").disabled = !ready || busy || part?.videoOffset === null || end - start < 1;
   $("scan").disabled = !ready || music.running === "single" || !!music.stop;
   $("retryMusic").hidden = busy || !music.failed.size;
   if (!busy && ready && $("music").open) {
@@ -2426,6 +2456,7 @@ function musicPlan(job, scope) {
   for (const p of parts.length
     ? parts
     : [{ offset: 0, elapsed: 0, length: Math.round(video.duration * 1000) }]) {
+    if (p.videoOffset === null) continue;
     const a = Math.max(0, from - p.elapsed),
       b = Math.min(p.length, to - p.elapsed);
     if (a >= b) continue;
@@ -2568,12 +2599,12 @@ video.addEventListener("durationchange", () => {
 function updateMedia(media, rows) {
   setupMusic(media?.ready && !media.busy ? media.music : null);
   const active = state.active.includes(id);
-  origin = rows.find((e) => e.type === "videoStart")?.ms || 0;
+  origin = parts.length ? 0 : rows.find((e) => e.type === "videoStart")?.ms || 0;
   playbackClock.textContent =
-    fullAt(origin + (playingId === id ? video.currentTime : 0) * 1000) +
+    fullAt(origin + (playingId === id ? timelineSeconds(video.currentTime) : 0) * 1000) +
     " (UTC+7)";
   busy = media?.busy;
-  const signature = parts.map((p) => p.id).join("/");
+  const signature = parts.length ? currentLive(id).videoIds.join("/") : "";
   const resume =
     playingId === id && signature !== playingSources
       ? { id, at: video.currentTime, play: !video.paused }
@@ -2597,7 +2628,7 @@ function updateMedia(media, rows) {
     ? parts.length + " lần ghi cùng phòng"
     : "";
   $("player").hidden = !media.ready;
-  $("edge").hidden = !active;
+  $("edge").hidden = !active || (parts.length > 0 && parts.at(-1).videoOffset === null);
   $("playStatus").textContent = media.failed
     ? "Không tạo được bản phát"
     : media.ready
@@ -2618,7 +2649,7 @@ function updateMedia(media, rows) {
         "loadedmetadata",
         () => {
           if (playingId !== resume.id || playingSources !== signature) return;
-          seek(resume.at);
+          seek(timelineSeconds(resume.at));
           if (resume.play) video.play().catch(() => {});
         },
         { once: true },
@@ -2640,7 +2671,7 @@ $("prepare").onclick = async () => {
   $("prepare").disabled = true;
   try {
     const target = id;
-    for (const p of parts.length ? parts.filter((p) => !p.ready) : [{ id }])
+    for (const p of parts.length ? parts.filter((p) => p.videoOffset !== null && !p.ready) : [{ id }])
       await api("/prepare?id=" + p.id, true);
     if (id === target && !$("panel").hidden) await load(target);
   } catch {
@@ -2649,11 +2680,19 @@ $("prepare").onclick = async () => {
     $("prepare").disabled = false;
   }
 };
+function timelineSeconds(seconds) {
+  const p = parts.findLast((part) =>
+    part.videoOffset !== null && part.videoOffset <= seconds * 1000);
+  return p ? seconds + (p.offset - p.videoOffset) / 1000 : seconds;
+}
+let journalCursor = null;
+video.addEventListener("play", () => { journalCursor = null; });
 let pendingSeek = null,
   journalSeconds = 0;
 function cursorSeconds() {
   if (timelineMedia?.journal) return journalSeconds;
-  return pendingSeek?.id === id ? pendingSeek.at : video.currentTime;
+  if (journalCursor !== null) return journalCursor;
+  return pendingSeek?.id === id ? pendingSeek.at : timelineSeconds(video.currentTime);
 }
 function revealTimelineTarget() {
   (timelineMedia?.journal ? $("timeline") : video).scrollIntoView({
@@ -2662,14 +2701,21 @@ function revealTimelineTarget() {
 }
 function seek(sec) {
   if (!Number.isFinite(sec)) return;
+  const part = partAt(sec * 1000);
+  journalCursor = null;
   if (timelineMedia?.journal) {
     journalSeconds = Math.max(0, Math.min(sec, spanMs / 1000));
+  } else if (part?.videoOffset === null) {
+    video.pause();
+    pendingSeek = null;
+    journalCursor = Math.max(0, Math.min(sec, spanMs / 1000));
   } else if (!playingId) return;
   else if (!video.readyState || !Number.isFinite(video.duration)) {
     pendingSeek = { id: playingId, at: sec };
   } else {
     pendingSeek = null;
-    video.currentTime = Math.max(0, Math.min(sec, video.duration - 0.05));
+    const at = part ? sec - (part.offset - part.videoOffset) / 1000 : sec;
+    video.currentTime = Math.max(0, Math.min(at, video.duration - 0.05));
   }
   if (timelineMedia) {
     moveNeedle();
@@ -2697,11 +2743,11 @@ $("events").onclick = (e) => {
     revealTimelineTarget();
   }
 };
-$("back").onclick = () => seek(video.currentTime - 10);
-$("forward").onclick = () => seek(video.currentTime + 10);
+$("back").onclick = () => seek(timelineSeconds(Math.max(0, video.currentTime - 10)));
+$("forward").onclick = () => seek(timelineSeconds(video.currentTime + 10));
 $("speed").onchange = () => (video.playbackRate = Number($("speed").value));
 $("edge").onclick = () => {
-  seek(hls?.liveSyncPosition ?? video.duration - 3);
+  seek(timelineSeconds(hls?.liveSyncPosition ?? video.duration - 3));
   video.play();
 };
 $("capture").onclick = () => {
@@ -2718,7 +2764,7 @@ $("capture").onclick = () => {
   link.download =
     id +
     "-" +
-    new Date(wallTime(origin + video.currentTime * 1000))
+    new Date(wallTime(origin + timelineSeconds(video.currentTime) * 1000))
       .toISOString()
       .replaceAll(":", "-") +
     ".jpg";
@@ -2948,7 +2994,7 @@ function drawTimeline() {
   rail.style.width = zoom * 100 + "%";
   spanMs = Math.max(
     1000,
-    !timelineMedia.journal &&
+    !parts.length && !timelineMedia.journal &&
       Number.isFinite(video.duration) &&
       video.duration > 0
       ? video.duration * 1000
@@ -3260,7 +3306,7 @@ function animateNeedle() {
   if (!timelineMedia || video.paused) return;
   if (dragging === null && !video.seeking) {
     const x =
-      (axisTime(video.currentTime * 1000) / elapsedMs) * rail.clientWidth;
+      (axisTime(timelineSeconds(video.currentTime) * 1000) / elapsedMs) * rail.clientWidth;
     $("needle").style.left =
       Math.max(1, Math.min(rail.clientWidth - 1, x)) + "px";
   }
@@ -3384,14 +3430,14 @@ video.addEventListener("timeupdate", () => {
   if (
     timelineMedia &&
     video.readyState &&
-    Math.floor(video.currentTime) !== lastSavedSecond
+    Math.floor(cursorSeconds()) !== lastSavedSecond
   )
     saveRoute();
 });
 for (const event of ["seeking", "seeked", "pause"])
   video.addEventListener(event, () => {
     if (!timelineMedia || !video.readyState || switching) return;
-    if (event !== "pause") reveal(video.currentTime * 1000);
+    if (event !== "pause") reveal(timelineSeconds(video.currentTime) * 1000);
     moveNeedle();
     saveRoute();
   });

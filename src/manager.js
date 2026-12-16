@@ -211,6 +211,7 @@ async function runManager() {
     }
     if (command === "updateAuto") {
       const key = data.name.toLowerCase();
+      if (jobs.has(key)) return { error: "Kênh này đang được ghi" };
       const plan = plans.get(key);
       if (plan?.config.mode !== "auto" || data.mode !== "auto")
         return { error: "Kênh không còn bật tự ghi" };
@@ -223,9 +224,6 @@ async function runManager() {
         plan.config = previous;
         throw Error("Không lưu được cấu hình tự ghi");
       }
-      // The running encoder keeps its format. Its stop deadline can change.
-      const job = jobs.get(key);
-      if (job) job.end = end;
       return {};
     }
     if (command !== "start") throw Error("Lệnh không hợp lệ");

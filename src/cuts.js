@@ -64,7 +64,7 @@ export function lives(items, jobs) {
   const groups = new Map();
   for (const s of items) {
     const key =
-      s.roomId && s.video && s.size
+      s.roomId
         ? s.id.split("-")[0].toLowerCase() + ":" + s.roomId
         : s.id;
     if (!groups.has(key)) groups.set(key, []);
@@ -79,11 +79,19 @@ export function lives(items, jobs) {
     const first = sources[0],
       last = sources.at(-1);
     const active = sources.find((s) => jobs.has(s.id));
+    // A newly connected source joins the journal before its first HLS segment.
+    const videos = sources.filter(
+      (s) => s.playMs || (s.video && s.size && s !== active),
+    );
+    const audio = sources.findLast((s) => s.quality === "audio");
     const preview = [...sources].reverse().find((s) => s.thumb);
     const peaks = sources.map((s) => s.viewers).filter(Number.isFinite);
     return {
       ...first,
       sources,
+      videoIds: videos.map((s) => s.id),
+      video: videos.length > 0,
+      quality: (videos.at(-1) ?? audio ?? active ?? first).quality,
       activeId: active?.id,
       status:
         active?.status ??

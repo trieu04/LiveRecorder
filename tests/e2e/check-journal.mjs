@@ -99,6 +99,29 @@ try {
     );
     await page.click("#archive");
   }
+  // A past video remains playable, but it does not determine the card icon.
+  const lives = ["live", "planned", "recent"].map((name) => {
+    const video = { ...sessions[0], id: name + "-01", quality: "best", size: 100, video: true };
+    const latest = { ...sessions[0], id: name + "-02", status: name === "live" ? "live" : "saved" };
+    return {
+      ...video, sources: [video, latest], status: latest.status,
+      activeId: name === "live" ? latest.id : undefined,
+    };
+  });
+  const plans = ["live", "planned", "new"].map((name) => ({
+    name, mode: "auto", quality: name === "new" ? "best" : "audio",
+  }));
+  await page.route("**/sessions", (route) =>
+    route.fulfill({ json: { lives, plans, storage: { disk: "", options: [] } } }),
+  );
+  await page.reload();
+  for (const [name, symbol] of [
+    ["live", "file-text"], ["planned", "headphones"], ["new", "video"],
+  ]) {
+    await page.waitForSelector(`#favoriteGrid [data-key="${name}"] .mediaType .lucide-${symbol}`);
+  }
+  assert.equal(await page.locator("#history .mediaType .lucide-file-text").count(), 2);
+  assert.equal(await page.locator("#history .replay").first().innerText(), "Xem lại");
   assert.deepEqual(errors, []);
   console.log("Data-only and audio timeline checks passed");
 } finally {

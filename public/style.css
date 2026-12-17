@@ -3990,6 +3990,74 @@ body.reviewing #sessionRail {
   background: #e5294f;
   box-shadow: 0 0 0 3px #fde1e7;
 }
+/* Recorded sessions fold under their channel. */
+.railGroup {
+  display: grid;
+  gap: 1px;
+}
+#sessionRail .railChannel {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+#sessionRail .railChannel:hover {
+  background: #f2f3f8;
+  color: inherit;
+}
+.railGroup.hasCurrent .railChannel[aria-expanded="false"] {
+  background: #ece8ff;
+  color: #4b2fc0;
+}
+.railChannel > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.railChannel[aria-expanded="false"] > svg {
+  transform: rotate(-90deg);
+}
+.railSessions {
+  display: grid;
+  gap: 1px;
+  margin: 0 0 4px 22px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+#sessionRail .railSession {
+  min-height: 32px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.railSession small {
+  font-size: 11px;
+}
+#sessionRail .railMore {
+  width: 100%;
+  min-height: 30px;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #4b2fc0;
+}
+#sessionRail .railMore:hover {
+  background: #f2f3f8;
+}
+.railMore svg {
+  width: 14px;
+  height: 14px;
+}
 #railEmpty {
   padding: 6px 8px;
 }
@@ -4685,7 +4753,7 @@ body.reviewing #sessionRail {
 .owner.onAir {
   box-shadow: 0 0 0 2px white, 0 0 0 4px #e5294f;
 }
-.channelActivity time.recordTime {
+.channelActivity .recordTime {
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -4698,13 +4766,13 @@ body.reviewing #sessionRail {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.channelActivity time.recordTime.live {
+.channelActivity .recordTime.live {
   background: #e5294f;
 }
-.channelActivity time.recordTime:is(.connecting, .saving) {
+.channelActivity .recordTime:is(.connecting, .saving) {
   background: #9a6200;
 }
-.channelActivity time.recordTime::before {
+.channelActivity .recordTime::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -5496,4 +5564,133 @@ body.reviewing #sessionRail {
     transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease,
       border-color 0.18s ease, filter 0.18s ease;
   }
+}
+
+/* Session title: the channel name opens its details. */
+#channelInfo {
+  min-height: 0;
+  gap: 12px;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-weight: inherit;
+  text-align: left;
+  transition: background 0.15s;
+}
+#channelInfo:hover,
+#channelInfo:focus-visible {
+  background: #f2f3f8;
+}
+#channelInfo:hover .ownerLabel bdi,
+#channelInfo:hover > .ownerLabel:not(:has(bdi)) {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+/* Channel details dialog. */
+dialog:has(.channelCard) {
+  width: min(480px, 94%);
+}
+.channelCard header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.channelCard header .owner {
+  width: 56px;
+  height: 56px;
+  font-size: 20px;
+}
+.channelCard header > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.channelCard header strong {
+  overflow: hidden;
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channelCard header small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.channelCard header a {
+  justify-content: flex-start;
+  gap: 5px;
+  min-height: 0;
+  font-size: 13px;
+  color: #4b2fc0;
+}
+.channelCard header a svg {
+  width: 13px;
+  height: 13px;
+}
+.onAirBadge,
+.recBadge {
+  color: #e5294f;
+  font-weight: 600;
+}
+.cardNotes {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+.cardNotes .tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cardNotes p {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f6f6fa;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.channelCard h3 {
+  margin: 18px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.channelCard dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.channelCard dt {
+  color: var(--muted);
+}
+.channelCard dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.channelCard footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+.channelCard footer button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.channelCard footer svg {
+  width: 15px;
+  height: 15px;
+}
+.channelCard dd strong {
+  font-size: inherit;
+  letter-spacing: normal;
 }

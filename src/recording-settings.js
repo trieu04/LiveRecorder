@@ -12,6 +12,12 @@ function normalize(input, defaults = false) {
     config.interval = parseInterval(input.interval);
   if (defaults || quality === "none")
     config.previewMinutes = parsePreviewMinutes(input.previewMinutes);
+  // A channel's machine: a node id, or "auto"/null to choose by load.
+  if (!defaults && "node" in input) {
+    if (input.node != null && (typeof input.node !== "string" || !/^[\w-]{1,64}$/.test(input.node)))
+      throw Error("Máy không hợp lệ.");
+    config.node = input.node && input.node !== "auto" ? input.node : null;
+  }
   if (defaults) {
     if (!Number.isInteger(input.minutes) || input.minutes < 1 || input.minutes > 999)
       throw Error("Độ dài đoạn phải từ 1 đến 999 phút.");
@@ -38,9 +44,13 @@ export function saveRecordingSettings({ defaults, channels = {} }, missingOnly =
       const key = name.toLowerCase();
       if (missingOnly && Object.hasOwn(settings.channels, key)) continue;
       const config = normalize(value);
-      if (JSON.stringify(config) === JSON.stringify(settings.channels[key])) continue;
+      // Without a node in the request the saved machine stays.
+      if (!("node" in config) && settings.channels[key]?.node) config.node = settings.channels[key].node;
+      const saved = { ...config };
+      if (!saved.node) delete saved.node;
+      if (JSON.stringify(saved) === JSON.stringify(settings.channels[key])) continue;
       change("setting", key, "set", config, { db });
-      settings.channels[key] = config;
+      settings.channels[key] = saved;
     }
   });
   exportLegacy(db);

@@ -22,7 +22,7 @@ const columns = {
   nodes: ["id", "name", "role", "max_jobs", "max_video", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
-  channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "rev"],
+  channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "node", "rev"],
   plans: ["name", "home", "owner", "mode", "quality", "adaptive", "interval", "preview_minutes", "start", "end", "deleted", "rev"],
   accounts: ["name", "display_name", "avatar_sha", "fetched_at", "rev"],
   settings: ["key", "value", "rev"],
@@ -166,6 +166,8 @@ const handlers = {
         preview_minutes: p.previewMinutes ?? null,
         rev: stamp(db, ctx, current?.rev),
       };
+      // Older builds send no node: keep the machine already chosen.
+      if ("node" in p) next.node = typeof p.node === "string" && p.node ? p.node : null;
       upsert(db, "channel_settings", next);
       return { rows: rows("channel_settings", next) };
     },
@@ -293,6 +295,7 @@ export function settingConfig(row) {
   const config = { quality: row.quality, adaptive: !!row.adaptive };
   if (row.interval != null) config.interval = row.interval;
   if (row.preview_minutes != null) config.previewMinutes = row.preview_minutes;
+  if (row.node) config.node = row.node;
   return config;
 }
 

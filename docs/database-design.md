@@ -148,6 +148,7 @@ CREATE TABLE channel_settings (
   adaptive         INTEGER,
   interval         INTEGER,
   preview_minutes  INTEGER,
+  node             TEXT,                  -- máy ghi kênh này; NULL = máy chính chọn theo tải (migration 003)
   rev              INTEGER NOT NULL
 ) STRICT;
 
@@ -242,7 +243,7 @@ Lịch ghi là trường hợp duy nhất bị từ chối. Máy chính trả v�
 
 Các hàm kiểm tra hiện có (`normalizeChannelNote`, `checkSettings`, `schedule`, …) dùng chung trên mọi máy, nên máy phụ kiểm tra trước khi xếp hàng chờ.
 
-Web ghi `channel_settings` ngầm mỗi lần bắt đầu ghi, nên áp theo thứ tự nhận là đủ. Không cần so và đặt.
+Web ghi `channel_settings` ngầm mỗi lần bắt đầu ghi, nên áp theo thứ tự nhận là đủ. Không cần so và đặt. Thao tác không gửi `node` (sửa lịch tự ghi, máy chạy bản cũ) giữ nguyên máy đã lưu.
 
 ### Khi lịch bị từ chối hoặc bị chuyển đi
 

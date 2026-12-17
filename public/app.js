@@ -847,8 +847,9 @@ function render(rows) {
   }
   const date = new Date(wallTime(0));
   $("choose").innerHTML =
-    ownerAvatar(name(id)) + ownerLabel(name(id)) +
-    icon("chevron-down") +
+    (id === demo
+      ? ownerAvatar(name(id)) + ownerLabel(name(id))
+      : `<button type="button" id="channelInfo" aria-haspopup="dialog" title="Thông tin kênh và cấu hình đang chạy">${ownerAvatar(name(id)) + ownerLabel(name(id))}</button>`) +
     "<em>" +
     (id === demo
       ? "Dữ liệu mẫu"
@@ -965,27 +966,6 @@ function render(rows) {
     "</div>";
   updateTrend();
   feed();
-}
-function list(el) {
-  el.innerHTML = "";
-  for (const k of [...state.ids, demo]) {
-    const b = document.createElement("button");
-    b.innerHTML =
-      "@" +
-      esc(name(k)) +
-      "<small>" +
-      (k === demo
-        ? "Dữ liệu mẫu"
-        : stamp(state.sessions.find((s) => s.id === k))) +
-      "</small>";
-    b.onclick = () => {
-      modal.close();
-      $("search").value = $("filter").value = "";
-      shown = 80;
-      selectSession(k);
-    };
-    el.append(b);
-  }
 }
 let parts = [],
   sourceFiles = [],
@@ -1105,10 +1085,6 @@ async function load(k) {
   render(result.rows);
   drawTimeline();
 }
-$("choose").onclick = () => {
-  openBox("Chọn phiên ghi", "");
-  list($("body"));
-};
 $("download").onclick = () => {
   if (id === demo) {
     openBox(
@@ -1167,7 +1143,7 @@ const nodeById = (id) => state.nodes?.find((n) => n.id === id);
 // Data-only and video recordings have separate limits.
 // The machine a channel row belongs to: where it records, else its plan's owner.
 const channelNodeOf = (item) =>
-  item.recording ? state.node?.id : item.remote ? item.remote.node : item.plan?.owner || "";
+  item.recording ? state.node?.id : item.remote ? item.remote.node : item.plan?.owner || savedNode(item.id) || "";
 // Sessions without a node were recorded here.
 const sessionNode = (s) => s.node || state.node?.id;
 let channelNode = "";
@@ -1269,12 +1245,12 @@ function liveOf(user) {
   return state.liveStatus?.[key];
 }
 const isOnAir = (user) => !!liveOf(user)?.live;
-function ownerAvatar(user) {
+function ownerAvatar(user, ring = true) {
   const photo = ownerPhoto(user.toLowerCase());
   const img = photo
     ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(photo).replaceAll('"', "&quot;")}">`
     : "";
-  return `<b class="owner${isOnAir(user) ? " onAir" : ""}" aria-hidden="true">${esc(user[0].toUpperCase())}${img}</b>`;
+  return `<b class="owner${ring && isOnAir(user) ? " onAir" : ""}" aria-hidden="true">${esc(user[0].toUpperCase())}${img}</b>`;
 }
 function currentRecording(session) {
   const sources = sourcesOf(session);
@@ -1544,6 +1520,15 @@ function channelConfig(user) {
   const key = user?.toLowerCase();
   return key && channels && Object.hasOwn(channels, key)
     ? { ...recordingDefaults, ...channels[key] } : recordingDefaults;
+}
+// The machine saved for a channel, if it still exists; "" lets the primary choose.
+function savedNode(user) {
+  const node = channelConfig(user).node;
+  return node && nodeById(node) ? node : "";
+}
+function savedNodeText(user) {
+  const node = savedNode(user);
+  return node ? esc(nodeById(node).name) : "Tự động";
 }
 function applyDefaults(defaults) {
   if (!defaults) return;
@@ -2078,6 +2063,11 @@ function channelHTML(item) {
     const home = plan.home !== plan.owner ? nodeById(plan.home)?.name : "";
     config.push(line("server", plan.ownerName ? "Máy " + esc(plan.ownerName) : "Đang chọn máy",
       home ? "Máy nhà: " + home + ". Lịch sẽ về máy nhà khi máy đó trực tuyến và còn chỗ." : "Máy giữ lịch"));
+  } else if (recording && multiNode()) {
+    config.push(line("server", "Máy " + esc(state.node?.name ?? ""), "Máy đang ghi"));
+  } else if (!remote && multiNode()) {
+    config.push(line("server", "Máy " + savedNodeText(key),
+      savedNode(key) ? "Máy đã lưu cho kênh" : "Máy chính chọn theo tải khi bắt đầu ghi"));
   }
   config.push(`<a class="metaItem tiktokLink" href="https://www.tiktok.com/@${encodeURIComponent(key)}"
     target="_blank" rel="noopener noreferrer" title="Mở trang TikTok của @${key}">${icon("external-link")}<span>tiktok.com/@${esc(key)}</span></a>`);
@@ -2093,7 +2083,8 @@ function channelHTML(item) {
     const deadline = deadlineText(session);
     if (deadline) activity.push(line("timer", deadline));
   } else {
-    if (plan) {
+    // Recording on another machine replaces the plan's waiting status.
+    if (plan && !remote) {
       const statusText = !auto && plan.start > Date.now()
         ? "Chờ đến giờ"
         : plan.status === "retry" ? "Chờ lượt thử lại"
@@ -2102,7 +2093,8 @@ function channelHTML(item) {
         : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
       activity.push(line("clock-3", statusText, "", " strong"));
     }
-    if (remote) activity.push(line("server", "Đang ghi trên " + esc(remote.nodeName), "", " strong"));
+    // Same red badge as a recording here; the other machine shares no running time.
+    if (remote) activity.push(`<span class="recordTime live" title="Đang ghi trên máy ${attr(remote.nodeName)}">Đang ghi trên ${esc(remote.nodeName)}</span>`);
     activity.push(session?.started
       ? line("history", "Gần nhất " + localTime(session.started), stamp(session))
       : line("history", "Chưa có phiên"));
@@ -2184,6 +2176,145 @@ function channelHTML(item) {
     </div>`;
   return card;
 }
+
+function configureChannel(key) {
+  const active = state.active.find((id) => name(id).toLowerCase() === key);
+  if (active) {
+    const session = currentLive(active);
+    const config = state.recordingConfigs?.[session.activeId || active];
+    if (!config) return openBox("Cấu hình ghi", "<p>Chưa tải được cấu hình của lần ghi này.</p>");
+    return openRecorder(key, config.mode, config, true);
+  }
+  const plan = state.plans?.find((p) => p.name.toLowerCase() === key && p.mode === "auto");
+  return openRecorder(key, plan ? "auto" : "now", plan);
+}
+function showChannelSessions(key) {
+  channelFilter = key;
+  $("lookup").value = "";
+  $("kind").value = "all";
+  showPage("recordings");
+}
+// Channel card for the session title: profile, LIVE state, history and the
+// configuration that applies right now (running job, plan, or channel defaults).
+function channelDetails(user) {
+  const key = user.toLowerCase();
+  const fact = (label, value, title = "") =>
+    value ? `<dt>${label}</dt><dd${title ? ` title="${attr(title)}"` : ""}>${value}</dd>` : "";
+  const label = displayName(key);
+  const live = liveOf(key);
+  const liveText = live?.live ? '<span class="onAirBadge">Đang LIVE</span>'
+    : live ? "Không LIVE" : "Chưa kiểm tra";
+  const checked = live?.checkedAt ? " · kiểm tra lúc " + localTime(live.checkedAt) : "";
+  const note = noteOf(key);
+  const sessions = state.sessions.filter((s) => name(s.id).toLowerCase() === key);
+  const latest = sessions[0];
+  const totalMs = sessions.reduce((n, s) => n + (s.ms || 0), 0);
+  const plan = state.plans?.find((p) => p.name.toLowerCase() === key);
+  const activeId = state.active.find((id) => name(id).toLowerCase() === key);
+  const session = activeId && currentLive(activeId);
+  const job = session && state.recordingConfigs?.[session.activeId || session.id];
+  const remote = !activeId && state.remoteJobs?.find((j) => j.name === key);
+  const pinned = pinnedChannels().has(key);
+  const saved = savedChannels().has(key);
+
+  let heading, status;
+  if (session) {
+    heading = "Cấu hình đang chạy";
+    const how = job?.mode === "auto" || plan?.mode === "auto" ? "Tự động khi LIVE"
+      : job?.mode === "timer" ? "Hẹn giờ" : "Ghi thủ công";
+    status = `<strong class="recBadge">Đang ghi</strong> · ${how} · ${time(session.ms)}`;
+  } else if (remote) {
+    heading = "Cấu hình đang chạy";
+    status = `<strong class="recBadge">Đang ghi trên ${esc(remote.nodeName)}</strong>`;
+  } else if (plan) {
+    heading = "Cấu hình đang chạy";
+    const auto = plan.mode === "auto";
+    const wait = !auto && plan.start > Date.now() ? "Chờ đến giờ"
+      : plan.status === "retry" ? "Chờ lượt thử lại"
+      : plan.status === "full" ? "Máy đã đủ phiên"
+      : plan.status === "assigning" ? "Đang chọn máy"
+      : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
+    status = `<strong>${auto ? "Tự động khi LIVE" : "Hẹn giờ"}</strong> · ${wait}`;
+  } else {
+    heading = "Cấu hình mặc định của kênh";
+    status = "Chưa lên lịch";
+  }
+  // The running job wins, then the plan, then the channel's saved options.
+  const cfg = job || plan || channelConfig(key);
+  const content = cfg.quality === "none" ? "Chỉ dữ liệu" : cfg.quality === "audio" ? "Âm thanh"
+    : "Video " + (qualityNames[cfg.quality] || "");
+  const capture = cfg.quality === "none"
+    ? cfg.previewMinutes ? `Ảnh LIVE mỗi ${cfg.previewMinutes} phút` : "Không lưu ảnh LIVE"
+    : !hasVideo(cfg.quality) ? "Chỉ ảnh bìa"
+    : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
+  const deadline = session ? deadlineText(session) : "";
+  const machine = !multiNode() ? ""
+    : plan ? (plan.ownerName ? esc(plan.ownerName) : "Đang chọn máy") +
+      (plan.home && plan.home !== plan.owner ? " · máy nhà " + esc(nodeById(plan.home)?.name ?? "") : "")
+    : session ? esc(state.node?.name ?? "")
+    : savedNodeText(key) + (savedNode(key) ? "" : " · máy chính chọn theo tải");
+  const where = job?.folder || plan?.folder || job?.disk || plan?.disk;
+  // Another machine's job settings are not shared; its plan, if any, still is.
+  const config = remote && !plan ? fact("Trạng thái", status) : [
+    fact("Trạng thái", status),
+    fact("Nội dung", esc(content.trim())),
+    hasVideo(cfg.quality) ? fact("Thích ứng", cfg.adaptive ? "Bật · tự hạ chất lượng khi mạng yếu" : "Tắt") : "",
+    fact("Ảnh", capture),
+    !session && plan?.start && plan.mode !== "auto" ? fact("Bắt đầu", localTime(plan.start)) : "",
+    session?.started ? fact("Bắt đầu", localTime(session.started)) : "",
+    deadline ? fact("Kết thúc", esc(deadline)) : (cfg.end ? fact("Kết thúc", localTime(cfg.end)) : ""),
+    fact("Máy", machine),
+    fact("Lưu tại", where ? esc(job?.disk || plan?.disk || where) : "", where || ""),
+  ].join("");
+
+  const tags = note.tags.map((tag) => `<span class="tag ${tagTone(tag)}">${esc(tag)}</span>`).join("");
+  const can = state.recorderOnline !== false;
+  const editLabel = session ? "Xem cấu hình ghi" : plan?.mode === "auto" ? "Sửa cấu hình tự ghi"
+    : plan ? "" : "Sửa cấu hình kênh";
+  return `<div class="channelCard">
+    <header>
+      ${ownerAvatar(key)}
+      <div>
+        <strong>${label ? esc(label) : "@" + esc(key)}</strong>
+        <small>${label ? "@" + esc(key) + " · " : ""}${liveText}${esc(checked)}</small>
+        <a href="https://www.tiktok.com/@${encodeURIComponent(key)}" target="_blank" rel="noopener noreferrer">${icon("external-link")}tiktok.com/@${esc(key)}</a>
+      </div>
+    </header>
+    ${tags || note.note ? `<div class="cardNotes">${tags ? `<div class="tags">${tags}</div>` : ""}${note.note ? `<p>${esc(note.note)}</p>` : ""}</div>` : ""}
+    <h3>Thông tin kênh</h3>
+    <dl>
+      ${fact("Đã ghi", sessions.length ? `${sessions.length} phiên · ${time(totalMs)}` : "Chưa có phiên")}
+      ${latest?.started ? fact("Gần nhất", localTime(latest.started), stamp(latest)) : ""}
+      ${Number.isFinite(latest?.averageViewers) ? fact("Người xem TB", fmt(latest.averageViewers) + " (phiên gần nhất)") : ""}
+      ${fact("Danh sách", [pinned && "Đã ghim", saved && "Đã lưu"].filter(Boolean).join(" · ") || "Chưa lưu")}
+    </dl>
+    <h3>${heading}</h3>
+    <dl>${config}</dl>
+    <footer>
+      ${sessions.length ? `<button type="button" class="border" data-card-stats="${attr(key)}">${icon("chart-column")}Thống kê</button>
+      <button type="button" class="border" data-card-sessions="${attr(key)}">${icon("library")}${sessions.length} phiên</button>` : ""}
+      ${editLabel ? `<button type="button" class="border" data-card-configure="${attr(key)}" ${!session && !can ? "disabled" : ""}>${icon("sliders-horizontal")}${editLabel}</button>` : ""}
+    </footer>
+  </div>`;
+}
+function openChannelDetails(user) {
+  openBox("Thông tin kênh", channelDetails(user));
+  $("body").onclick = (event) => {
+    const b = event.target.closest("button");
+    if (!b) return;
+    const { cardStats, cardSessions, cardConfigure } = b.dataset;
+    if (!cardStats && !cardSessions && !cardConfigure) return;
+    // The configuration form reuses this dialog; the other two leave the session.
+    if (cardConfigure) return configureChannel(cardConfigure);
+    modal.close();
+    if (cardStats) showStats(cardStats);
+    if (cardSessions) showChannelSessions(cardSessions);
+  };
+  modal.addEventListener("close", () => ($("body").onclick = null), { once: true });
+}
+$("choose").onclick = (event) => {
+  if (event.target.closest("#channelInfo") && id !== demo) openChannelDetails(name(id));
+};
 
 // Replaces a container's children, but keeps elements that are still there
 // (same tag, same data-* attributes) in place, so their CSS transitions play
@@ -2335,7 +2466,7 @@ function renderFavorites(users) {
     const { session, recording } = item;
     // Ticks and live thumbnails update in place, preserving focus and decoded photos.
     const layout = JSON.stringify([{ ...item, session: undefined }, displayName(item.id), ownerPhoto(item.id),
-      state.recorderOnline, [...channelTags], item.plan && multiNode() && state.nodes.map((n) => [n.id, n.name, n.online, nodeLoad(n)]),
+      state.recorderOnline, [...channelTags], multiNode() && state.nodes.map((n) => item.plan ? [n.id, n.name, n.online, nodeLoad(n)] : [n.id, n.name]),
       recording ? [session.id, session.status, session.quality, deadlineText(session)] : session?.id,
       !recording && [session?.thumb, session?.averageViewers, session?.hearts], session?.started]);
     return { ...item, layout };
@@ -2497,12 +2628,7 @@ $("library").onclick = async (event) => {
     if (button.closest("#tagFilter")) ($(button.id) || document.querySelector(same))?.focus();
     return;
   }
-  if (sessions) {
-    channelFilter = sessions;
-    $("lookup").value = "";
-    $("kind").value = "all";
-    return showPage("recordings");
-  }
+  if (sessions) return showChannelSessions(sessions);
   if (save || forget) {
     updateSaved(save ? { add: [save] } : { remove: [forget] }).catch((err) => {
       $("warning").textContent = err.message || "Không lưu được danh sách kênh.";
@@ -2511,17 +2637,7 @@ $("library").onclick = async (event) => {
     $("favoriteGrid").querySelector(`[data-key="${save || forget}"] .saveChannel`)?.focus();
     return;
   }
-  if (configure) {
-    const active = state.active.find((id) => name(id).toLowerCase() === configure);
-    if (active) {
-      const session = currentLive(active);
-      const config = state.recordingConfigs?.[session.activeId || active];
-      if (!config) return openBox("Cấu hình ghi", "<p>Chưa tải được cấu hình của lần ghi này.</p>");
-      return openRecorder(configure, config.mode, config, true);
-    }
-    const plan = state.plans?.find((p) => p.name.toLowerCase() === configure && p.mode === "auto");
-    return openRecorder(configure, plan ? "auto" : "now", plan);
-  }
+  if (configure) return configureChannel(configure);
   if (timer) return openRecorder(timer, "timer");
   const key = cancel || auto || start;
   if (!key || pendingActions.has(key)) return;
@@ -2530,7 +2646,8 @@ $("library").onclick = async (event) => {
   channelErrors.delete(key);
   library();
   try {
-    const config = channelConfig(key);
+    const { node, ...config } = channelConfig(key);
+    if (savedNode(key)) config.node = node;
     if (!cancel && config.adaptive && !state.supportsAdaptive)
       throw Error(adaptiveUnavailable);
     const path = cancel ? "/cancel?id=" + encodeURIComponent(key)
@@ -2677,6 +2794,11 @@ $("recordingsPage").onclick = (e) => {
 $("sample").onclick = $("railSample").onclick = () => selectSession(demo);
 
 // Review rail: every session stays one click away while reviewing.
+// Recorded sessions fold under their channel, newest first, five at a time.
+const railLimit = 5;
+const railOpen = new Set();
+const railAll = new Set();
+let railSeen;
 function railItem(s) {
   const user = name(s.id);
   const live = state.active.includes(s.id);
@@ -2689,6 +2811,30 @@ function railItem(s) {
       <small>${live ? '<i class="liveDot"></i>' : ""}${s.started ? localTime(s.started) : "—"} · ${time(s.ms)}</small></span>
   </button>`;
 }
+function railSession(s, current) {
+  return `<button data-rail="${s.id}" class="railSession" ${s.id === current ? 'aria-current="page"' : ""}
+    title="${attr(stamp(s))}"><span>${s.started ? localTime(s.started) : "—"}</span><small>${time(s.ms)}</small></button>`;
+}
+function railGroup([user, rows], current, searching) {
+  const label = displayName(user);
+  const open = searching || railOpen.has(user);
+  const hit = rows.findIndex((s) => s.id === current);
+  const all = railAll.has(user) || hit >= railLimit;
+  const shown = all ? rows : rows.slice(0, railLimit);
+  const more = rows.length > railLimit
+    ? `<button class="railMore" data-rail-more="${attr(user)}">${all ? icon("chevron-up") + "Thu gọn" : icon("chevrons-down") + "Xem tất cả " + rows.length + " phiên"}</button>`
+    : "";
+  return `<div class="railGroup${hit >= 0 ? " hasCurrent" : ""}">
+    <button class="railChannel" data-rail-group="${attr(user)}" aria-expanded="${open}"
+      title="${attr((label ? label + " · " : "") + "@" + user + " · " + rows.length + " phiên")}">
+      ${ownerAvatar(user, false)}
+      <span class="railText"><span>${label ? esc(label) : "@" + esc(user)}</span>
+        <small>${label ? "@" + esc(user) + " · " : ""}${rows.length} phiên</small></span>
+      ${icon("chevron-down")}
+    </button>
+    ${open ? `<div class="railSessions">${shown.map((s) => railSession(s, current)).join("")}${more}</div>` : ""}
+  </div>`;
+}
 function renderRail() {
   if ($("panel").hidden) return;
   const q = $("railSearch").value.trim().toLowerCase().replace(/^@/, "");
@@ -2696,8 +2842,23 @@ function renderRail() {
     displayName(name(s.id)).toLowerCase().includes(q) || s.roomId?.includes(q);
   const live = state.sessions.filter((s) => state.active.includes(s.id) && match(s));
   const past = state.sessions.filter((s) => !state.active.includes(s.id) && match(s));
-  for (const [el, rows] of [[$("railLive"), live], [$("railPast"), past]]) {
-    const html = rows.map(railItem).join("");
+  const current = switching ? railTarget : id;
+  // Opening a session unfolds its channel once; the user may fold it again.
+  if (current !== railSeen) {
+    railSeen = current;
+    if (current && current !== demo) railOpen.add(name(current));
+  }
+  const groups = new Map();
+  for (const s of past) {
+    const user = name(s.id);
+    if (!groups.has(user)) groups.set(user, []);
+    groups.get(user).push(s);
+  }
+  const views = [
+    [$("railLive"), live.map(railItem).join("")],
+    [$("railPast"), [...groups].map((g) => railGroup(g, current, !!q)).join("")],
+  ];
+  for (const [el, html] of views) {
     if (el.dataset.key !== html) {
       el.dataset.key = html;
       el.innerHTML = html;
@@ -2706,12 +2867,18 @@ function renderRail() {
   $("railLiveHead").hidden = $("railLive").hidden = !live.length;
   $("railCount").textContent = past.length;
   $("railEmpty").hidden = !!(live.length || past.length);
-  $("railSample").setAttribute("aria-current", (switching ? railTarget : id) === demo ? "page" : "false");
+  $("railSample").setAttribute("aria-current", current === demo ? "page" : "false");
+  icons();
 }
 $("railSearch").oninput = renderRail;
 $("sessionRail").onclick = (event) => {
-  const key = event.target.closest("[data-rail]")?.dataset.rail;
-  if (key) selectSession(key);
+  const b = event.target.closest("button");
+  if (!b) return;
+  const { rail: key, railGroup: group, railMore: more } = b.dataset;
+  if (key) return selectSession(key);
+  if (group) railOpen.has(group) ? railOpen.delete(group) : railOpen.add(group);
+  if (more) railAll.has(more) ? railAll.delete(more) : railAll.add(more);
+  if (group || more) renderRail();
 };
 // CHANNEL STATS
 let statsUser = "",
@@ -3420,6 +3587,10 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     $("adaptive").checked = !!config.adaptive;
     $("previewMinutes").value = config.quality === "none" ? config.previewMinutes ?? 10 : recordingDefaults.previewMinutes;
     $("interval").value = videoMode ? config.interval : recordingDefaults.interval;
+    if (!$("nodeField").hidden && !plan) {
+      const node = config.node && nodeById(config.node);
+      $("recordNode").value = node?.online ? node.id : "auto";
+    }
     updateMode();
   }
   quality.onchange = updateMode;
@@ -3613,6 +3784,7 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       state.recordingSettings = await api("/channel-settings", true, {
         name: user, quality: selectedQuality, adaptive,
         interval: $("interval").valueAsNumber, previewMinutes: mode === "none" ? $("previewMinutes").valueAsNumber : undefined,
+        ...($("nodeField").hidden ? {} : { node: $("recordNode").value }),
       });
       if (form.isConnected && modal.open) modal.close();
       library();

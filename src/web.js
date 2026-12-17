@@ -606,7 +606,8 @@ const server = createServer(async (req, res) => {
         const result = await requestManager(editing ? "updateAuto" : "start", job);
         if (result.error) return send(result, 409);
         try {
-          saveRecordingSettings({ channels: { [name]: config } });
+          // The machine picked for a new recording becomes the channel's machine.
+          saveRecordingSettings({ channels: { [name]: machine && !editing ? { ...config, node: machine } : config } });
         } catch (error) {
           // The recorder already accepted the request. Do not prompt a duplicate start.
           console.error("Không lưu được cấu hình kênh", error.message);

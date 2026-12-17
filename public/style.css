@@ -3768,23 +3768,28 @@ dialog:has(#recordForm, #channelManager, #storageForm) > section {
 }
 
 /* Review room: full-width shell with a session rail and a centered desk. */
-#sessionRail {
+#sessionRail,
+#statsRail {
   display: none;
 }
-body.reviewing header {
+body.reviewing header,
+body.statsMode header {
   position: sticky;
   top: 0;
   z-index: 5;
 }
-body.reviewing main {
+body.reviewing main,
+body.statsMode main {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   align-items: start;
 }
-body.reviewing #content {
+body.reviewing #content,
+body.statsMode #content {
   width: min(100% - 40px, 1560px);
 }
-body.reviewing #sessionRail {
+body.reviewing #sessionRail,
+body.statsMode #statsRail {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -3797,7 +3802,14 @@ body.reviewing #sessionRail {
   background: white;
   scrollbar-width: thin;
 }
-#sessionRail label {
+/* Stats page: the channel list sits on the left and replaces the channel picker. */
+@media (min-width: 1101px) {
+  body.statsMode #statsChannel {
+    display: none;
+  }
+}
+#sessionRail label,
+#statsRail label {
   flex: none;
   margin: 0 0 6px;
   min-height: 34px;
@@ -3891,7 +3903,8 @@ body.reviewing #sessionRail {
 .railSession .railStats {
   flex-basis: 100%;
 }
-#sessionRail h2 {
+#sessionRail h2,
+#statsRail h2 {
   display: flex;
   justify-content: flex-start;
   gap: 6px;
@@ -3901,16 +3914,19 @@ body.reviewing #sessionRail {
   text-transform: uppercase;
   color: var(--muted);
 }
-#sessionRail h2 em {
+#sessionRail h2 em,
+#statsRail h2 em {
   padding: 1px 6px;
   font-size: 11px;
 }
 #railLive,
-#railPast {
+#railPast,
+#statsRailList {
   display: grid;
   gap: 1px;
 }
 #sessionRail [data-rail],
+#statsRail [data-stats-pick],
 #railSample {
   width: 100%;
   min-height: 44px;
@@ -3922,16 +3938,20 @@ body.reviewing #sessionRail {
   text-align: left;
 }
 #sessionRail [data-rail]:hover,
+#statsRail [data-stats-pick]:hover,
 #railSample:hover {
   background: #f2f3f8;
   color: inherit;
 }
 #sessionRail [aria-current="page"],
-#sessionRail [aria-current="page"]:hover {
+#sessionRail [aria-current="page"]:hover,
+#statsRail [aria-current="page"],
+#statsRail [aria-current="page"]:hover {
   background: #ece8ff;
   color: #4b2fc0;
 }
-#sessionRail .owner {
+#sessionRail .owner,
+#statsRail .owner {
   width: 28px;
   height: 28px;
   font-size: 12px;
@@ -4032,7 +4052,8 @@ body.reviewing #sessionRail {
   width: 14px;
   height: 14px;
 }
-#railEmpty {
+#railEmpty,
+#statsRailEmpty {
   padding: 6px 8px;
 }
 #railSample {
@@ -4049,16 +4070,20 @@ body.reviewing #sessionRail {
   border-radius: 0 0 8px 8px;
 }
 @media (max-width: 1100px) {
-  body.reviewing main {
+  body.reviewing main,
+  body.statsMode main {
     display: block;
   }
-  body.reviewing #sessionRail {
+  body.reviewing #sessionRail,
+  body.statsMode #statsRail {
     display: none;
   }
-  body.reviewing #content {
+  body.reviewing #content,
+  body.statsMode #content {
     width: min(95%, 1560px);
   }
-  body.reviewing header {
+  body.reviewing header,
+  body.statsMode header {
     position: static;
   }
 }

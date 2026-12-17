@@ -49,6 +49,15 @@
       <small id="railEmpty" hidden>Không có phiên phù hợp.</small>
       <button id="railSample"><i data-lucide="flask-conical"></i>Dữ liệu mẫu</button>
     </aside>
+    <aside id="statsRail" aria-label="Chọn kênh thống kê">
+      <label
+        ><i data-lucide="search"></i
+        ><input type="search" id="statsRailSearch" placeholder="Tìm kênh…" aria-label="Tìm kênh"
+      /></label>
+      <h2>Kênh <em id="statsRailCount"></em></h2>
+      <div id="statsRailList"></div>
+      <small id="statsRailEmpty" hidden>Không có kênh phù hợp.</small>
+    </aside>
     <div id="content" class="wrap">
     <div id="recorderNotice" hidden>
       Bộ ghi đang tắt. Để ghi và chạy lịch, mở terminal riêng và chạy

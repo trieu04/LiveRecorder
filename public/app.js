@@ -1220,6 +1220,7 @@ async function fetchAccount(user) {
     if (!Number.isFinite(profile.expiresAt)) return;
     profiles.set(user, profile);
     if (listing()) library();
+    else if (!$("statsPage").hidden) statsNav();
     else renderRail();
     const preview = $("accountPreview");
     if (preview?.dataset.user === user) preview.dispatchEvent(new Event("profilechange"));
@@ -2948,10 +2949,43 @@ function statsNav() {
     pick.innerHTML = html;
   }
   pick.value = statsUser;
+  renderStatsRail(channels);
   for (const button of $("statsDays").querySelectorAll("[data-days]"))
     button.setAttribute("aria-pressed", String(Number(button.dataset.days) === statsDays));
   $("statsSessions").disabled = !statsUser;
 }
+// Left-hand channel list on the stats page, styled like the review room's rail.
+function renderStatsRail(channels = statsChannels()) {
+  const q = $("statsRailSearch").value.trim().toLowerCase().replace(/^@/, "");
+  const shown = channels.filter(([user]) => !q || user.includes(q) || displayName(user).toLowerCase().includes(q));
+  const html = shown
+    .map(([user, { count, last }]) => {
+      const label = displayName(user);
+      const live = state.sessions.some((s) => s.activeId && name(s.id).toLowerCase() === user);
+      return `<button type="button" data-stats-pick="${attr(user)}" ${user === statsUser ? 'aria-current="page"' : ""}
+        title="${attr((label ? label + " · " : "") + "@" + user + " · " + count + " phiên" + (last ? " · ghi gần nhất " + localTime(last) : ""))}">
+        ${ownerAvatar(user)}
+        <span class="railText"><span>${label ? esc(label) : "@" + esc(user)}</span>
+          <small>${live ? '<i class="liveDot"></i>' : ""}${label ? "@" + esc(user) + " · " : ""}${count} phiên</small></span>
+      </button>`;
+    })
+    .join("");
+  const list = $("statsRailList");
+  if (list.dataset.key !== html) {
+    list.dataset.key = html;
+    list.innerHTML = html;
+  }
+  $("statsRailCount").textContent = channels.length;
+  $("statsRailEmpty").hidden = !channels.length || !!shown.length;
+}
+$("statsRailSearch").oninput = () => renderStatsRail();
+$("statsRail").onclick = (event) => {
+  const user = event.target.closest("[data-stats-pick]")?.dataset.statsPick;
+  if (!user || user === statsUser) return;
+  statsUser = user;
+  loadStats();
+  saveRoute();
+};
 async function loadStats(force = false) {
   statsNav();
   if (!statsUser) {
@@ -3347,6 +3381,7 @@ function showLoadingDesk(k) {
   $("loadingDesk").hidden = false;
   $("dash").classList.add("on");
   $("warning").textContent = "";
+  document.body.classList.remove("statsMode");
   document.body.classList.add("reviewing");
   renderRail();
   window.scrollTo(0, 0);
@@ -3469,6 +3504,7 @@ function showPage(page) {
     playingId = null;
   }
   document.body.classList.remove("reviewing");
+  document.body.classList.toggle("statsMode", page === "stats");
   for (const name of Object.keys(pages)) {
     $(pages[name]).hidden = name !== page;
     $(tabs[name]).classList.toggle("on", name === page);

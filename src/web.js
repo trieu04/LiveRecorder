@@ -794,7 +794,18 @@ const server = createServer(async (req, res) => {
         woff2: "font/woff2",
       }[asset.split(".").pop()],
     );
-    res.end(await readFile(join(base, asset)));
+    // Pages and scripts change with every update: the browser asks each time
+    // and gets 304 while unchanged. Fonts never change.
+    const file = join(base, asset);
+    const info = await stat(file);
+    const etag = `"${info.size.toString(36)}-${Math.trunc(info.mtimeMs).toString(36)}"`;
+    res.setHeader("Cache-Control", asset.endsWith(".woff2") ? "public, max-age=31536000, immutable" : "no-cache");
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) {
+      res.statusCode = 304;
+      return res.end();
+    }
+    res.end(await readFile(file));
   } catch {
     send({ error: "Không đọc được dữ liệu" }, 500);
   }

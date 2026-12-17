@@ -430,6 +430,35 @@ time {
   margin: 5px 0 0 16px;
   font-weight: 600;
 }
+/* The page scrollbar is always there, so the layout never shifts when the
+   content gets shorter than the window or a dialog locks scrolling. Styling
+   it also keeps macOS from hiding it while the page is still. */
+html {
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+}
+@media (hover: hover) and (pointer: fine) {
+  html::-webkit-scrollbar {
+    width: 12px;
+  }
+  html::-webkit-scrollbar-track {
+    background: #eceef5;
+  }
+  html::-webkit-scrollbar-thumb {
+    min-height: 40px;
+    border: 3px solid #eceef5;
+    border-radius: 6px;
+    background: #b3b8cb;
+  }
+  html::-webkit-scrollbar-thumb:hover {
+    background: #878ea9;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    html {
+      scrollbar-color: #b3b8cb #eceef5;
+    }
+  }
+}
 html:has(dialog:modal) {
   overflow: hidden;
 }
@@ -4003,30 +4032,10 @@ body.reviewing #sessionRail {
   }
 }
 @media (max-width: 700px) {
-  /* The tabs scroll sideways; a scrollbar that never hides shows there is more. */
   .segmented {
     flex-wrap: nowrap;
     overflow-x: auto;
-    padding-bottom: 6px;
-    scroll-behavior: smooth;
-  }
-  .segmented::-webkit-scrollbar {
-    height: 4px;
-  }
-  .segmented::-webkit-scrollbar-track {
-    margin-inline: 8px;
-    border-radius: 2px;
-    background: #d9dce8;
-  }
-  .segmented::-webkit-scrollbar-thumb {
-    border-radius: 2px;
-    background: #8b92ad;
-  }
-  @supports not selector(::-webkit-scrollbar) {
-    .segmented {
-      scrollbar-width: thin;
-      scrollbar-color: #8b92ad #d9dce8;
-    }
+    scrollbar-width: none;
   }
   .segmented button {
     flex: none;

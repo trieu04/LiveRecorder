@@ -1436,8 +1436,8 @@ function updateChannel(el, item) {
 let channelFilter = "";
 let segmentMinutes = 10;
 const qualityNames = {
-  none: "Chỉ dữ liệu", audio: "Âm thanh", best: "FULL_HD",
-  hd: "HD", sd: "SD1", low: "SD2",
+  none: "Chỉ dữ liệu", audio: "Âm thanh", best: "FULL_HD1",
+  hd: "HD1", sd: "SD1", low: "SD2",
 };
 const recordingDefaults = { quality: "best", adaptive: false, interval: 30, previewMinutes: 10 };
 const hasVideo = (quality) => !["audio", "none"].includes(quality);

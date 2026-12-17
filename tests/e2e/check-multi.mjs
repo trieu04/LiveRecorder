@@ -196,7 +196,7 @@ try {
   assert.equal(await p.inputValue("#defaultInterval"), "30");
   await p.fill("#defaultInterval", "45");
   assert.deepEqual((await p.locator("#defaultQuality option").allTextContents()).slice(0, 4),
-    ["FULL_HD", "HD", "SD1", "SD2"]);
+    ["FULL_HD1", "HD1", "SD1", "SD2"]);
   await p.selectOption("#defaultQuality", "hd");
   assert.equal(await p.isChecked("#defaultAdaptive"), false);
   await p.check("#defaultAdaptive");

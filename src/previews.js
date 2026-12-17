@@ -14,9 +14,11 @@ export function previewFrames(entries) {
 
 // The CDN may keep serving an old image indefinitely. Refresh room metadata
 // for this exact room and commit its URI only after the JPEG is on disk.
-export function watchPreviews({ dir, info, refresh, minutes, started, signal, save = saveImage }) {
+// The first image comes from one frame of the stream (falling back to the
+// cover); later ones only use the room preview, so the stream is opened once.
+export function watchPreviews({ dir, info, refresh, minutes, started, signal, stream, save = saveImage }) {
   if (!minutes || signal.aborted) return;
-  let last, busy = false;
+  let last, busy = false, first = true;
   async function capture(initial) {
     if (busy || signal.aborted) return;
     busy = true;
@@ -26,12 +28,15 @@ export function watchPreviews({ dir, info, refresh, minutes, started, signal, sa
       if (signal.aborted || (room?.status != null && room.status !== 2)) return;
       const image = room?.square_cover_img;
       const urls = (image?.url_list ?? []).filter(url => /^https:\/\//i.test(url));
-      if (!urls.length) return;
-      const key = image.uri || new URL(urls[0]).pathname;
-      if (last === key) return;
+      const key = urls.length ? image.uri || new URL(urls[0]).pathname : undefined;
+      // Mark the cover seen even when the stream frame wins, so a stale CDN
+      // image never replaces the fresher first frame.
+      const sources = first ? [stream, ...urls].filter(Boolean) : last === key ? [] : urls;
+      first = false;
+      if (!sources.length) return;
       const ms = Math.max(0, Date.now() - started);
       const file = "preview-" + String(ms).padStart(12, "0") + ".jpg";
-      if (await save(join(dir, "media"), file, urls, signal)) last = key;
+      if (await save(join(dir, "media"), file, sources, signal)) last = key;
       else if (!signal.aborted) console.warn("Không tải được ảnh xem trước LIVE.");
     } catch {
       if (!signal.aborted) console.warn("Không cập nhật được ảnh xem trước LIVE.");

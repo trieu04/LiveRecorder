@@ -77,3 +77,26 @@ test("Tổng kết phiên chỉ dữ liệu giữ đúng thời điểm lấy �
     { file, offsetMs: 610000, at: "2026-12-16T00:10:10.000Z" },
   ]);
 });
+
+test("Lần đầu chụp từ luồng, các lần sau chỉ dùng ảnh xem trước", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const controller = new AbortController();
+  const calls = [];
+  const rooms = [room("a"), room("b")];
+  await watchPreviews({
+    dir: ".", info: room("a"), minutes: 1, started: Date.now(), signal: controller.signal,
+    stream: "https://example.org/live.flv",
+    refresh: async () => rooms.shift(),
+    save: async (_, file, sources) => { calls.push(sources); return true; },
+  });
+  for (let i = 0; i < 2; i++) {
+    t.mock.timers.tick(60000);
+    await setImmediate();
+  }
+  controller.abort();
+  // Ảnh "a" cũ không ghi đè khung hình từ luồng; "b" mới thì lưu.
+  assert.deepEqual(calls, [
+    ["https://example.org/live.flv", "https://example.org/a"],
+    ["https://example.org/b"],
+  ]);
+});

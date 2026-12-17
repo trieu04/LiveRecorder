@@ -126,6 +126,7 @@ try {
     timer = setInterval(() => log("sample"), 5000);
     if (previewMinutes) watchPreviews({
       dir, info, minutes: previewMinutes, started, signal: images.signal,
+      stream: selectSource(info.stream_url ?? {}, "hd"),
       refresh: () => live.fetchRoomInfo(roomId),
     });
     roomImages(dir, info, quality, images.signal, name, previewMinutes > 0).catch(() => {

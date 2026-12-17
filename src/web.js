@@ -181,9 +181,13 @@ const server = createServer(async (req, res) => {
     });
     res.end(JSON.stringify(obj));
   };
+  // Accept any port on a loopback name so SSH tunnels (-L 24750:127.0.0.1:7450)
+  // work, while foreign hostnames (DNS rebinding) are still rejected.
+  const loopback = /^(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/;
   if (
-    req.headers.host !== host ||
-    (req.headers.origin && req.headers.origin !== "http://" + host)
+    !loopback.test(req.headers.host ?? "") ||
+    (req.headers.origin &&
+      req.headers.origin !== "http://" + req.headers.host)
   )
     return send({}, 403);
   try {

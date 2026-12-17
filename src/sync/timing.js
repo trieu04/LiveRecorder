@@ -10,6 +10,7 @@ export const timing = {
   failover: ms(5 * 60000),   // offline this long: its plans move elsewhere
   command: ms(60000),        // an immediate command expires
   events: ms(30000),         // journal upload while recording
+  uploadSlice: ms(10000),    // longest upload before the next pull
   retry: ms(5000),           // after a failed request
   checkBlock: ms(30 * 60000),// no LIVE checks for a machine that keeps failing
   backup: ms(24 * 3600000),  // primary: daily state.sqlite copy

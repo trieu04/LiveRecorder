@@ -101,8 +101,10 @@ export class SyncClient {
         }
         await this.pushOps();
         if (Date.now() >= this.nextUpload) {
-          await this.upload();
-          this.nextUpload = Date.now() + timing.events;
+          // A long backlog (first join) goes in slices so pulls and commands
+          // from the primary are not held up behind it.
+          const more = await this.upload(Date.now() + timing.uploadSlice);
+          this.nextUpload = more ? 0 : Date.now() + timing.events;
         }
         await this.pull();
         this.markOnline();
@@ -216,20 +218,23 @@ export class SyncClient {
 
   // Journals are sent from the JSONL files, not the database, so the primary
   // stores exactly what was recorded. Positions live in events.sqlite.
-  async upload() {
+  // Returns true when stopped at the deadline with more to send.
+  async upload(deadline = Infinity) {
     const db = this.events;
-    if (!db) return;
+    if (!db) return false;
     await this.uploadSystem();
     const pending = db.all(`SELECT id, folder, closed, ingested_bytes, uploaded_bytes, files_dirty FROM recordings
       WHERE node_id = ? AND (uploaded_bytes < ingested_bytes OR (closed = 1 AND files_dirty = 1)) ORDER BY id`, this.node.id);
-    if (!pending.length) return;
+    if (!pending.length) return false;
     const sessions = indexSessions();
     for (const rec of pending) {
-      if (this.stopped) return;
+      if (this.stopped) return false;
+      if (Date.now() >= deadline) return true;
       const dir = sessions.get(rec.folder)?.dir;
       if (!dir) continue;
       let progressed = false;
       while (rec.uploaded_bytes < rec.ingested_bytes) {
+        if (Date.now() >= deadline) return true;
         const text = await readLines(join(dir, "events.jsonl"), rec.uploaded_bytes, rec.ingested_bytes);
         if (!text) break;
         const { size, closed } = await this.request("/sync/events", {
@@ -260,6 +265,7 @@ export class SyncClient {
         db.run("UPDATE recordings SET files_dirty = 0 WHERE id = ?", rec.id);
       }
     }
+    return false;
   }
 
   async uploadSystem() {

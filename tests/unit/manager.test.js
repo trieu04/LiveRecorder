@@ -1,35 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveChecks, checkSettings, defaults } from "../../src/live-checks.js";
-import { schedule } from "../../src/manager.js";
+import { recordMode } from "../../src/manager.js";
 
-test("Ghi ngay, hẹn giờ và tự ghi với giờ dừng tùy chọn", () => {
-  const parse = (query) => schedule(new URLSearchParams(query), 100);
-  assert.deepEqual(parse(""), { mode: "now", start: 0, end: 0 });
-  assert.deepEqual(parse("when=timer&start=101&end=102"), {
-    mode: "timer",
-    start: 101,
-    end: 102,
-  });
-  assert.deepEqual(parse("when=auto&end=102"), {
-    mode: "auto",
-    start: 0,
-    end: 102,
-  });
-  for (const query of [
-    "when=timer",
-    "when=timer&start=100",
-    "when=timer&start=105&end=104",
-    "when=auto&start=101",
-    "end=99",
-    "end=invalid",
-    "when=unknown",
-  ])
-    assert.throws(() => parse(query));
+test("Chỉ nhận Ghi ngay hoặc Tự động", () => {
+  const parse = (query) => recordMode(new URLSearchParams(query));
+  assert.equal(parse(""), "now");
+  assert.equal(parse("when=now"), "now");
+  assert.equal(parse("when=auto"), "auto");
+  for (const query of ["when=timer", "when=unknown", "when="]) assert.throws(() => parse(query));
 });
 
 function waiting(names) {
-  return new Map([...names].map((key) => [key, { config: { start: 0, end: 0 } }]));
+  return new Map([...names].map((key) => [key, { config: {} }]));
 }
 
 test("6 kênh lần lượt trong vòng 6 phút, không kiểm tra bù khi máy thức lại", () => {
@@ -60,18 +43,19 @@ test("Độ lệch theo lượt, tối thiểu 5 phút mỗi kênh kể cả khi
   assert.equal(take(300), "a");
 });
 
-test("Đổi chu kỳ, bỏ qua kênh đang ghi, chưa tới giờ và hết hạn", () => {
+test("Đổi chu kỳ, bỏ qua kênh đang ghi và đang kiểm tra", () => {
   const checks = new LiveChecks({ minutes: 8, gapSeconds: 90, jitterSeconds: 0 });
   const plans = waiting("abcd");
   const jobs = new Map([["a", {}]]);
-  plans.get("b").config.start = 200000;
-  plans.get("c").config.end = 100;
-  assert.equal(checks.take(plans, jobs, 100)[0], "d");
-  assert.equal(checks.take(plans, jobs, 199999), undefined);
-  assert.equal(checks.take(plans, jobs, 200000)[0], "b");
+  plans.get("b").status = "checking";
+  assert.equal(checks.take(plans, jobs, 100)[0], "c");
+  assert.equal(checks.take(plans, jobs, 90099), undefined);
+  assert.equal(checks.take(plans, jobs, 90100)[0], "d");
+  plans.get("b").status = "waiting";
+  assert.equal(checks.take(plans, jobs, 180100)[0], "b");
   assert.equal(checks.take(plans, jobs, 300100), undefined);
   checks.settings = defaults;
-  assert.equal(checks.take(plans, jobs, 300100)[0], "d");
+  assert.equal(checks.take(plans, jobs, 300100)[0], "c");
 });
 
 test("Từ chối chu kỳ dưới 5 phút và khoảng cách không hợp lệ", () => {

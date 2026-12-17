@@ -184,10 +184,11 @@ const handlers = {
         name, owner, home: p.home || owner,
         mode: p.mode, quality: p.quality, adaptive: bool(p.adaptive),
         interval: p.interval ?? 0, preview_minutes: p.previewMinutes ?? null,
-        start: p.start ?? 0, end: p.end ?? 0, deleted: 0,
+        // start/end are left from timed plans, which no longer exist.
+        start: 0, end: 0, deleted: 0,
         rev: stamp(db, ctx, current?.rev),
       };
-      if (!["timer", "auto"].includes(next.mode)) throw Error("Lịch không hợp lệ.");
+      if (next.mode !== "auto") throw Error("Lịch không hợp lệ.");
       upsert(db, "plans", next);
       return { rows: rows("plans", next) };
     },
@@ -197,7 +198,7 @@ const handlers = {
       if (ctx.remote && p.owner !== undefined && p.owner !== current.owner)
         return { rejected: "Lịch đã chuyển sang máy khác.", rows: rows("plans", current) };
       const next = { ...current };
-      for (const [field, column] of [["quality", "quality"], ["interval", "interval"], ["previewMinutes", "preview_minutes"], ["end", "end"]])
+      for (const [field, column] of [["quality", "quality"], ["interval", "interval"], ["previewMinutes", "preview_minutes"]])
         if (p[field] !== undefined) next[column] = p[field];
       if (p.adaptive !== undefined) next.adaptive = bool(p.adaptive);
       next.rev = stamp(db, ctx, current.rev);
@@ -309,7 +310,7 @@ export function planConfig(row, runtime) {
   return {
     name: row.name, mode: row.mode, quality: row.quality, adaptive: !!row.adaptive,
     interval: row.interval, previewMinutes: row.preview_minutes ?? undefined,
-    start: row.start, end: row.end, home: row.home, owner: row.owner,
+    home: row.home, owner: row.owner,
     ...(runtime?.last_check != null ? { lastCheck: runtime.last_check } : {}),
     ...(runtime?.disk != null ? { disk: runtime.disk } : {}),
     ...(runtime?.folder != null ? { folder: runtime.folder } : {}),

@@ -56,20 +56,11 @@ export async function requestManager(command, data) {
   }
 }
 
-export function schedule(params, now = Date.now()) {
+// Record now, or turn on auto recording for the next LIVE.
+export function recordMode(params) {
   const mode = params.get("when") ?? "now";
-  const start = Number(params.get("start") || 0);
-  const end = Number(params.get("end") || 0);
-  const valid = (n) =>
-    Number.isSafeInteger(n) && n > now && n <= 8640000000000000;
-  if (
-    !["now", "timer", "auto"].includes(mode) ||
-    (mode === "timer" ? !valid(start) : start !== 0)
-  )
-    throw Error("Chọn thời điểm bắt đầu trong tương lai");
-  if (end !== 0 && (!valid(end) || end <= start))
-    throw Error("Giờ dừng phải sau giờ bắt đầu");
-  return { mode, start, end };
+  if (!["now", "auto"].includes(mode)) throw Error("Chọn Ghi ngay hoặc Tự động");
+  return mode;
 }
 
 async function runManager() {
@@ -280,15 +271,12 @@ async function runManager() {
       lives.set(key, { live, checkedAt: Date.now() });
       checkErrors = 0;
       systemEvent("check", { channel: key, live, plan: plan.config.mode });
-      const { end, mode } = plan.config;
-      if (stopping || plans.get(key) !== plan || (end && Date.now() >= end))
-        return;
+      if (stopping || plans.get(key) !== plan) return;
       plan.status = "waiting";
       // A plan added during a manual recording waits until that job ends.
       if (live && !jobs.has(key)) {
         if (full(plan.config.quality)) return void handoff(key, lives.get(key));
         record(plan.config);
-        if (mode === "timer") remove(key);
       }
     } catch (error) {
       plan.status = "retry";
@@ -301,10 +289,6 @@ async function runManager() {
   }
   function tick() {
     const now = Date.now();
-    for (const job of jobs.values()) if (job.end && now >= job.end) stop(job);
-    for (const [key, plan] of plans) {
-      if (plan.config.end && now >= plan.config.end) remove(key);
-    }
     // A secondary runs saved-channel rounds only when asked: the primary
     // splits them between machines.
     if (now >= nextRound && node.role !== "secondary") checkSaved();
@@ -484,9 +468,7 @@ async function runManager() {
       const plan = plans.get(key);
       if (!plan || jobs.has(key)) return {};
       if (command.check?.live) lives.set(key, { live: true, checkedAt: command.check.checkedAt ?? Date.now() });
-      const result = record(plan.config);
-      if (!result.error && plan.config.mode === "timer") remove(key);
-      return result;
+      return record(plan.config);
     }
     return { error: "Lệnh không hợp lệ" };
   }
@@ -589,13 +571,13 @@ async function runManager() {
       const row = planRow(key);
       if ((plan ? plan.config.mode : row?.mode) !== "auto" || data.mode !== "auto")
         return { error: "Kênh không còn bật tự ghi" };
-      const { quality, interval, previewMinutes, end, adaptive } = data;
+      const { quality, interval, previewMinutes, adaptive } = data;
       try {
-        change("plan", key, "set", { quality, interval, previewMinutes, end, adaptive, owner: row?.owner ?? node.id });
+        change("plan", key, "set", { quality, interval, previewMinutes, adaptive, owner: row?.owner ?? node.id });
       } catch (error) {
         throw Error(error.rows ? error.message : "Không lưu được cấu hình tự ghi");
       }
-      if (plan) plan.config = { ...plan.config, quality, interval, previewMinutes, end, adaptive };
+      if (plan) plan.config = { ...plan.config, quality, interval, previewMinutes, adaptive };
       return {};
     }
     if (command !== "start") throw Error("Lệnh không hợp lệ");

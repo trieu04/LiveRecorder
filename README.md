@@ -81,7 +81,7 @@ Chạy `node tests/e2e/check.mjs` khi máy chủ đang mở ở cổng mặc đ�
 
 Trong **Cài đặt → Ghi và xem lại**, chọn nội dung mặc định, chu kỳ chụp ảnh và độ dài mỗi đoạn, rồi bấm **Lưu mặc định**. LiveRecorder lưu mặc định và cấu hình từng kênh trong `.recorder/recording-settings.json` trên máy chạy ứng dụng. Mọi trình duyệt kết nối tới cùng máy chủ dùng chung các cấu hình này. Ban đầu ứng dụng chọn video chất lượng cao nhất, chụp ảnh mỗi 30 giây và chia đoạn xem lại mỗi 10 phút.
 
-Khi bộ ghi nhận yêu cầu ghi, đặt lịch hoặc cập nhật tự ghi, LiveRecorder nhớ nội dung ghi, chất lượng, tự điều chỉnh và chu kỳ ảnh tương ứng theo từng @username. **Ghi ngay**, **Tự động**, **Hẹn giờ** và **Cấu hình ghi** dùng lại lựa chọn gần nhất của kênh. Nhập tên hoặc dán liên kết kênh trong **Ghi phiên mới** cũng điền cấu hình này. Đóng hộp thoại mà chưa xác nhận sẽ giữ cấu hình cũ.
+Khi bộ ghi nhận yêu cầu ghi hoặc cập nhật tự ghi, LiveRecorder nhớ nội dung ghi, chất lượng, tự điều chỉnh và chu kỳ ảnh tương ứng theo từng @username. **Ghi ngay**, **Tự động** và **Cấu hình ghi** dùng lại lựa chọn gần nhất của kênh. Nhập tên hoặc dán liên kết kênh trong **Ghi phiên mới** cũng điền cấu hình này. Đóng hộp thoại mà chưa xác nhận sẽ giữ cấu hình cũ.
 
 Khi mở giao diện mới lần đầu, cấu hình cũ của trình duyệt được nhập vào ứng dụng nếu chưa có cấu hình tương ứng. Sau khi máy chủ xác nhận, trình duyệt xóa các khóa cấu hình ghi cũ.
 
@@ -127,22 +127,22 @@ Với **Video**, trong **Ghi phiên mới**, nhập khoảng chụp từ 1 đế
 - Bấm trên dải ảnh của timeline hoặc thời gian tương tác để tua. **Chụp ảnh** tải khung hình hiện tại xuống máy.
 - Với bản ghi cũ chưa có HLS, chọn **Tạo bản phát** khi đã ghi xong. Chu kỳ chụp ảnh lấy từ cài đặt mặc định của LiveRecorder.
 
-## Hẹn giờ và tự ghi
+## Ghi ngay và tự ghi
 
-Trong **Ghi phiên mới**, chọn một trong ba chế độ. Các mốc giờ dùng múi giờ trên máy.
+Trong **Ghi phiên mới**, nhập tên hoặc dán liên kết kênh; tên TikTok và trạng thái của kênh hiện ngay bên dưới. Chọn nội dung ghi rồi bấm một nút ở cuối hộp thoại:
 
 - **Ghi ngay** kết nối một lần, kể cả khi chưa biết kênh có LIVE hay không.
-- **Hẹn giờ** bắt đầu kiểm tra từ ngày giờ đã chọn. Nếu kênh chưa LIVE, bộ ghi chờ phiên LIVE đầu tiên. Lịch dùng một lần.
 - **Tự động** kiểm tra ngay và tiếp tục theo dõi sau khi mỗi phiên kết thúc. **Tắt tự ghi** giữ phiên hiện tại và ngừng theo dõi các phiên sau. **Dừng** kết thúc cả phiên đang ghi và chế độ tự ghi.
+- **Lưu** chỉ giữ cấu hình của kênh, không ghi.
 
-Bật **Hẹn giờ dừng** để giới hạn thời gian ghi hoặc chờ cho cả ba chế độ. Không đặt giờ dừng thì lịch tiếp tục chờ đến khi có LIVE hoặc bạn hủy. Xem thẻ kênh trong **Thư viện** để kiểm tra hoặc hủy lịch. Khi đang ghi, nút **Cấu hình** chỉ cho xem thông số của lần ghi hiện tại. Khi kênh tự ghi đang chờ LIVE, bạn có thể chỉnh nội dung ghi, chất lượng, chu kỳ chụp và giờ dừng. Mỗi kênh chỉ có một lịch hoặc phiên ghi. Lịch sử dụng ổ lưu đã chọn khi tạo.
+Kênh đang ghi vẫn bật được **Tự động** cho lần LIVE sau. Mở **Cấu hình** từ thẻ kênh hoặc popup chi tiết kênh thì kênh cố định, không đổi được @username. Khi đang ghi, hộp thoại chỉ cho xem thông số của lần ghi hiện tại. Khi kênh tự ghi đang chờ LIVE, bạn có thể chỉnh nội dung ghi, chất lượng và chu kỳ chụp. Mỗi kênh chỉ có một lịch tự ghi hoặc phiên ghi. Lịch sử dụng ổ lưu của máy nhận lịch.
 
 ### Khoảng kiểm tra LIVE
 
 Trong **Cài đặt → Kiểm tra LIVE**, chỉnh các giá trị rồi bấm **Lưu lịch kiểm tra**. Cấu hình được lưu trong `.recorder/checks.json` và áp dụng ngay cho lịch đang chờ. Nếu bộ ghi đang tắt, cấu hình có hiệu lực khi bộ ghi khởi động.
 
 - Khi bật **Tự động** cho kênh mới, bộ ghi kiểm tra ngay cả khi vừa kiểm tra kênh khác. Sửa lịch hoặc khởi động lại bộ ghi không kích hoạt thêm lượt này.
-- Các lượt tiếp theo và lịch **Hẹn giờ** đến hạn dùng chung hàng đợi. Mặc định mỗi kênh chờ ít nhất **5 phút** kể từ lần kiểm tra trước hoặc khi kết thúc ghi. Bạn có thể tăng thời gian này.
+- Các lượt tiếp theo dùng chung hàng đợi. Mặc định mỗi kênh chờ ít nhất **5 phút** kể từ lần kiểm tra trước hoặc khi kết thúc ghi. Bạn có thể tăng thời gian này.
 - Khoảng cách giữa hai lượt mặc định **60 giây**, độ lệch ngẫu nhiên **±2 giây** (58–62 giây). Nhập độ lệch 0 để dùng khoảng cách cố định. Với 6 kênh đang chờ, mỗi vòng mất khoảng 6 phút. Kênh đang ghi không chiếm lượt.
 - Đây là mức khuyến nghị của ứng dụng. [Bảng giới hạn API của TikTok](https://developers.tiktok.com/docs/en/tiktok-api-v2-rate-limit) không nêu hạn mức cho cách kiểm tra LIVE của `tiktok-live-connector`. Một lượt có thể gửi nhiều yêu cầu. Nếu gặp HTTP 429, hãy tăng khoảng cách giữa các lượt và chu kỳ mỗi kênh.
 

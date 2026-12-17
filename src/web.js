@@ -15,7 +15,7 @@ import { readRecordingSettings, saveRecordingSettings } from "./recording-settin
 import { readChannelNotes, saveChannelNote } from "./channel-notes.js";
 import { readChecks, saveChecks } from "./live-checks.js";
 import { readPinnedChannels, readSavedChannels, updatePinnedChannels, updateSavedChannels } from "./saved-channels.js";
-import { requestManager, offlineMessage, schedule } from "./manager.js";
+import { requestManager, offlineMessage, recordMode } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -570,7 +570,7 @@ const server = createServer(async (req, res) => {
       if (!editing && path !== "/start")
         return send({ error: "Máy chủ web chưa hỗ trợ thao tác này. Hãy khởi động lại pnpm run web." }, 404);
       if (!name) return send({ error: "Tên tài khoản không hợp lệ" }, 400);
-      // Auto and timer plans may be queued while the channel is recording.
+      // Auto recording may be turned on while the channel is recording.
       if (
         (editing || (url.searchParams.get("when") ?? "now") === "now") &&
         [...jobs.values()].some(
@@ -589,11 +589,11 @@ const server = createServer(async (req, res) => {
         return send({ error: e.message }, 400);
       }
       try {
-        const timing = schedule(url.searchParams);
+        const mode = recordMode(url.searchParams);
         const adaptive = ["best", "hd", "sd"].includes(quality) &&
           url.searchParams.get("adaptive") === "true";
         const config = { quality, adaptive, interval, previewMinutes };
-        const job = { name, ...config, ...timing };
+        const job = { name, ...config, mode };
         // Which machine records: one picked on the page, or "auto" by load.
         const machine = url.searchParams.get("node");
         if (machine && !editing) job.node = machine;
@@ -709,12 +709,9 @@ const server = createServer(async (req, res) => {
           plans: snapshot.plans,
           checks: snapshot.unavailable ? readChecks() : snapshot.checks,
           recordingConfigs: Object.fromEntries(
-            snapshot.jobs.map(({ id, mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }) =>
-              [id, { mode, start, end, quality, adaptive, interval, previewMinutes, disk, folder }],
+            snapshot.jobs.map(({ id, mode, quality, adaptive, interval, previewMinutes, disk, folder }) =>
+              [id, { mode, quality, adaptive, interval, previewMinutes, disk, folder }],
             ),
-          ),
-          deadlines: Object.fromEntries(
-            snapshot.jobs.map((j) => [j.id, j.end]),
           ),
           storage: storage(),
           sessions,

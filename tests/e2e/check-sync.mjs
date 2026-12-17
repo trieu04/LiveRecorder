@@ -45,7 +45,7 @@ try {
     ".recorder/checks.json": quick,
     ".recorder/saved-channels.json": ["alpha", "beta"],
     ".recorder/channel-notes.json": { alpha: { tags: ["Mac"], note: "ghi trên Mac" } },
-    ".recorder/plans.json": [{ name: "homeplan", mode: "auto", quality: "none", adaptive: false, interval: 0, start: 0, end: 0, lastCheck: Date.now() }],
+    ".recorder/plans.json": [{ name: "homeplan", mode: "auto", quality: "none", adaptive: false, interval: 0, lastCheck: Date.now() }],
   });
 
   step("Mac ghi một phiên khi còn chạy một mình");

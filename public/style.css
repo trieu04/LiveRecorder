@@ -2515,79 +2515,34 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
   transform: translateY(-50%);
   pointer-events: none;
 }
-#quickChannels:not(:empty) {
+#accountPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 10px;
-  max-height: 158px;
-  overflow: auto;
-  overscroll-behavior-y: contain;
+  padding: 8px 12px;
+  min-height: 48px;
   border: 1px solid var(--line);
   border-radius: 10px;
+  background: #fafaff;
 }
-#quickChannels [role="status"] {
-  margin: 0;
-  padding: 12px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.channelChoices button {
-  width: 100%;
-  min-height: 44px;
-  padding: 7px 12px;
-  text-align: left;
-  font-size: 13px;
-  color: #454962;
-}
-.channelChoices button:not([hidden]) ~ button {
-  border-top: 1px solid var(--line);
-}
-.channelChoices .accountName {
-  flex: 1;
-  min-width: 0;
+#accountPreview > span {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.channelChoices .accountName > * {
+  flex-direction: column;
   min-width: 0;
+}
+#accountPreview strong {
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.channelChoices .accountName > span {
-  flex-shrink: 0;
-  max-width: 100%;
-}
-#recordForm .accountName small {
-  font-weight: 400;
+#recordForm #accountPreview small {
   margin: 0;
-  line-height: 1.35;
+  line-height: 1.4;
 }
-.channelChoices .channelStatus {
-  font-size: 12px;
-  white-space: nowrap;
-}
-.channelChoices button:disabled {
-  opacity: 1;
-  color: #626a81;
-  background: #f8f9fd;
-  cursor: not-allowed;
-}
-.channelChoices button:enabled:hover,
-.channelChoices button[aria-pressed="true"] {
-  color: var(--p);
-  background: #f2efff;
-}
-.channelChoices button:focus-visible {
-  outline-offset: -3px;
-}
-.channelChoices [aria-pressed="true"]::after {
-  content: "✓";
-}
-.timingFields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 6px 0;
+#recordForm.fixedChannel #accounts {
+  display: none;
 }
 #channelForm {
   margin-bottom: 12px;
@@ -2625,51 +2580,6 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
 }
 #channelLists [data-forget] {
   color: #9f2b44;
-}
-#recordForm:is(.viewRecording, .editAuto) label[for="accounts"],
-#recordForm:is(.viewRecording, .editAuto) #accounts,
-#recordForm.editAuto fieldset:first-of-type .recordModes {
-  display: none;
-}
-#recordForm.editAuto #timingHint {
-  margin: 8px 0 12px;
-}
-#recordForm .timingFields label {
-  flex: 1 1 186px;
-  font-size: 12px;
-  align-items: flex-start;
-  gap: 5px;
-  flex-direction: column;
-}
-#recordForm #endToggle {
-  flex-basis: 100%;
-  flex-direction: row;
-  align-items: center;
-  cursor: pointer;
-  order: 1;
-  min-height: 28px;
-}
-#endToggle input {
-  margin: 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--p);
-}
-.timingFields input[type="datetime-local"] {
-  border: 1px solid #d8dbe8;
-  border-radius: 9px;
-  padding: 8px;
-  margin: 0;
-  font-size: 14px;
-}
-.deadline:empty {
-  display: none;
-}
-.deadline {
-  display: block;
-  color: var(--muted);
-  margin-top: 4px;
-  padding: 0 12px 10px;
 }
 #recordForm fieldset {
   min-width: 0;
@@ -2714,8 +2624,7 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
   color: #5735cf;
   box-shadow: inset 0 0 0 0.5px var(--p);
 }
-#recordForm.viewRecording .recordModes label,
-#recordForm.viewRecording #endToggle {
+#recordForm.viewRecording .recordModes label {
   cursor: default;
 }
 #recordForm:not(.viewRecording) .recordModes label:hover {
@@ -2768,45 +2677,33 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
   z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   padding: 16px 24px;
   border-top: 1px solid var(--line);
   background: #fafaff;
 }
-.recordDisk {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
+#recordForm footer #recordHint {
+  flex: 1 1 100%;
+  margin: 0;
 }
-.recordDisk svg {
-  color: var(--muted);
-  flex: none;
-  width: 19px;
-}
-.recordDisk div {
-  min-width: 0;
-}
-#recordForm #recordDisk {
-  margin: 2px 0 0;
-  font-weight: 400;
-  overflow-wrap: anywhere;
+#recordForm footer #recordHint:empty {
+  display: none;
 }
 .recordButtons {
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 #recordForm footer button {
   width: auto;
-  min-width: 160px;
+  min-width: 96px;
   min-height: 46px;
   font-weight: 600;
+  white-space: nowrap;
 }
-#recordForm footer #saveRecordConfig {
-  min-width: 96px;
+#recordForm footer button[type="submit"] {
+  min-width: 140px;
 }
 #recordForm footer button svg {
   width: 18px;
@@ -2838,23 +2735,17 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
     flex-direction: column;
     align-items: stretch;
   }
-  .recordDisk div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  #recordForm #recordDisk {
-    margin: 0;
+  .recordButtons {
+    margin-left: 0;
   }
   #recordForm footer button {
-    width: 100%;
-  }
-  #recordForm footer #saveRecordConfig {
-    width: auto;
-    flex: none;
-  }
-  .recordButtons button[type="submit"] {
     flex: 1;
+    min-width: 0;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  #recordForm footer button[type="submit"] {
+    flex: 1.4;
     min-width: 0;
   }
 }
@@ -3070,10 +2961,6 @@ dialog:has(#recordForm, #channelManager, #storageForm) #closeDialog:hover {
   height: 16px;
   color: #717895;
 }
-.cardDetails .deadline {
-  padding: 0;
-  margin: 0;
-}
 .facts small {
   margin-left: auto;
 }
@@ -3144,8 +3031,7 @@ button.pinChannel[aria-pressed="true"] {
   color: #5631c7;
   background: #eee9ff;
 }
-.pinChannel[aria-pressed="true"] svg,
-.channelChoices .lucide-pin {
+.pinChannel[aria-pressed="true"] svg {
   fill: #d2c3ff;
   color: #5631c7;
   transform: rotate(30deg);

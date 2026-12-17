@@ -47,9 +47,9 @@ export class LiveChecks {
     let selected;
     let earliest = Infinity;
     for (const [key, plan] of plans) {
-      const { start, end, lastCheck } = plan.config;
-      if (jobs.has(key) || (end && now >= end) || plan.status === "checking") continue;
-      const due = Math.max(start, lastCheck == null ? 0 : lastCheck + minutes * 60000);
+      const { lastCheck } = plan.config;
+      if (jobs.has(key) || plan.status === "checking") continue;
+      const due = lastCheck == null ? 0 : lastCheck + minutes * 60000;
       if (due <= now && due < earliest) {
         selected = [key, plan];
         earliest = due;

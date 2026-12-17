@@ -435,7 +435,7 @@ Mọi việc gọi TikTok gồm hai loại: kiểm tra LIVE (vài yêu cầu HTT
 
 | Tình huống | Cách chọn |
 |---|---|
-| Tạo lịch (`timer`, `auto`) | Trong các máy nhận được việc, chọn máy có ít lịch nhất so với `max_jobs`. Gán cả `home` và `owner` cho máy đó. Người dùng có thể chọn máy cụ thể |
+| Tạo lịch tự ghi (`auto`; `timer` đã bỏ ở migration 004) | Trong các máy nhận được việc, chọn máy có ít lịch nhất so với `max_jobs`. Gán cả `home` và `owner` cho máy đó. Người dùng có thể chọn máy cụ thể |
 | Ghi ngay | Chọn máy có tải thấp nhất. Người dùng có thể chọn máy cụ thể |
 | Hòa | Ưu tiên máy có nhiều chỗ trống hơn, rồi tới máy chính |
 | Máy phụ mất kết nối | Tạo lịch và ghi ngay đều dùng chính máy đó. Ghi ngay không vượt `max_jobs` |

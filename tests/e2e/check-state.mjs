@@ -15,7 +15,7 @@ try {
     ".recorder/channel-notes.json": { alpha: { tags: ["Game"], note: "tối thứ 6" } },
     ".recorder/recording-settings.json": { defaults: null, channels: { alpha: { quality: "audio", adaptive: false } } },
     ".recorder/checks.json": { minutes: 5, gapSeconds: 1, jitterSeconds: 0 },
-    ".recorder/plans.json": [{ name: "gamma", mode: "auto", quality: "none", adaptive: false, interval: 0, previewMinutes: 10, start: 0, end: 0, lastCheck: Date.now() }],
+    ".recorder/plans.json": [{ name: "gamma", mode: "auto", quality: "none", adaptive: false, interval: 0, previewMinutes: 10, lastCheck: Date.now() }],
   });
   await solo.start();
   let s = await solo.get("/sessions");

@@ -134,10 +134,9 @@ try {
   assert.match(await p.locator(".channel").innerText(), /test2/);
   await p.click("#record");
   await p.fill("#accounts", "https://www.tiktok.com/@Test1/live");
-  assert.equal(
-    await p.getAttribute("[data-channel=test1]", "aria-pressed"),
-    "true",
-  );
+  // The typed channel shows below the field, with its TikTok name once known.
+  await p.waitForSelector("#accountPreview:not([hidden])");
+  assert.match(await p.innerText("#accountPreview"), /Mây <live>\s*@test1/);
   assert.equal(
     await p.inputValue("#accounts"),
     "https://www.tiktok.com/@Test1/live",
@@ -151,14 +150,15 @@ try {
   await p.fill("#accounts", invalidUrl);
   await p.locator("#accounts").blur();
   assert.equal(await p.inputValue("#accounts"), invalidUrl);
-  assert.ok(await p.locator("[data-channel=test2]").isDisabled());
+  assert.ok(await p.isHidden("#accountPreview"));
+  // A recording channel can only turn on auto recording for later.
+  await p.fill("#accounts", "@TeSt2");
+  assert.match(await p.innerText("#accountPreview"), /Đang ghi/);
+  assert.ok(await p.isDisabled("#recordForm button[type=submit]"));
+  assert.ok(await p.isEnabled("#autoRecord"));
   await p.fill("#accounts", "@other");
-  assert.equal(await p.locator("[data-channel]:visible").count(), 0);
-  assert.ok(await p.isVisible("#quickChannels [role=status]"));
-  await p.fill("#accounts", "@TeSt1");
-  assert.ok(await p.isHidden("[data-channel=test2]"));
-  await p.click("[data-channel=test1]");
-  assert.equal(await p.inputValue("#accounts"), "@test1");
+  assert.ok(await p.isEnabled("#recordForm button[type=submit]"));
+  assert.equal(await p.innerText("#recordHint"), "");
   await p.click("#closeDialog");
   await p.click("#recordingsTab");
   await p.click(".replay");
@@ -275,22 +275,18 @@ try {
   }, null, { timeout: 30000 });
   await p.click("#record");
   assert.equal(await p.locator("#saveChannels").count(), 0);
-  await p.locator("[data-channel=offline]").getByText("Tên offline").waitFor();
-  assert.match(await p.innerText("[data-channel=offline]"), /^@offline\s*Tên offline/);
+  assert.equal(await p.locator("#quickChannels").count(), 0);
+  await p.fill("#accounts", "@offline");
+  await p.locator("#accountPreview").getByText("Tên offline").waitFor();
+  assert.match(await p.innerText("#accountPreview"), /Tên offline\s*@offline/);
   await p.fill("#accounts", "https://www.tiktok.com/@StaTs/live");
   assert.ok(await p.isChecked('input[value="none"]'));
   assert.equal(await p.inputValue("#previewMinutes"), "7");
-  await p.fill("#accounts", "ten OFF");
+  await p.fill("#accounts", "@nobody");
   assert.ok(await p.isChecked('input[value="video"]'));
-  assert.ok(await p.isVisible("[data-channel=offline]"));
-  assert.ok(await p.isHidden("[data-channel=quick]"));
-  await p.fill("#accounts", "");
-  await p.click("[data-channel=quick]");
-  await p.click("[data-channel=offline]");
-  assert.equal(await p.locator('[data-channel][aria-pressed="true"]').count(), 1);
-  assert.equal(await p.inputValue("#accounts"), "@offline");
   await p.click("#closeDialog");
-  await p.click("[data-timer=offline]");
+  // From the channel card the channel is fixed: its name shows, the field does not.
+  await p.click("[data-configure=offline]");
   assert.equal(await p.inputValue("#interval"), "45");
   assert.equal(await p.inputValue("#quality"), "hd");
   assert.ok(await p.isChecked("#adaptive"));
@@ -298,31 +294,22 @@ try {
   assert.ok(await p.isHidden("#adaptive"));
   await p.selectOption("#quality", "hd");
   assert.equal(await p.inputValue("#accounts"), "@offline");
-  assert.ok(await p.isChecked('input[value="timer"]'));
-  await p.check("#limitTime");
-  await p.fill("#startAt", "2099-01-01T10:00");
-  await p.fill("#endAt", "2099-01-01T09:00");
-  await p.click("form button[type=submit]");
-  await p.waitForSelector("#err:not(:empty)");
-  await p.fill("#endAt", "2099-01-01T11:00");
-  await p.click("form button[type=submit]");
-  const timerCard = p.locator("#favoriteGrid article:has([data-cancel=offline])");
-  await timerCard.waitFor();
+  assert.ok(await p.isHidden("#accounts"));
+  assert.match(await p.innerText("#accountPreview"), /Tên offline/);
+  assert.equal(await p.locator("#startAt, #endAt, #limitTime, #recordDisk").count(), 0);
+  await p.click("#autoRecord");
+  const autoCard = p.locator("#favoriteGrid article:has([data-cancel=offline])");
+  await autoCard.waitFor();
   assert.equal(await p.locator("#favoriteGrid article").count(), 3);
-  assert.match(await timerCard.innerText(), /Hẹn giờ từ .*10:00/);
-  assert.match(await timerCard.innerText(), /Đến .*11:00/);
-  assert.equal(await timerCard.locator("[data-start]").count(), 0);
-  await p.click("[data-cancel=offline]");
-  await p.waitForSelector("[data-start=offline]:enabled");
-  await p.click("[data-auto=offline]");
-  await p.waitForSelector("[data-cancel=offline]");
   assert.equal(await p.innerText("[data-cancel=offline]"), "Tắt tự ghi");
-  assert.doesNotMatch(await timerCard.innerText(), /lịch|Hẹn giờ/);
+  assert.match(await autoCard.innerText(), /Tự động khi LIVE/);
+  assert.doesNotMatch(await autoCard.innerText(), /Hẹn giờ/);
+  assert.equal(await autoCard.locator("[data-start], [data-timer]").count(), 0);
   await p.click("[data-configure=offline]");
   await p.check('input[value="none"]');
   await p.fill("#previewMinutes", "0");
   await p.click("#recordForm button[type=submit]");
-  await timerCard.getByText("Chỉ dữ liệu").waitFor();
+  await autoCard.getByText("Chỉ dữ liệu").waitFor();
   await p.click("[data-configure=offline]");
   assert.ok(await p.isChecked('input[value="none"]'));
   assert.equal(await p.inputValue("#previewMinutes"), "0");
@@ -333,17 +320,13 @@ try {
   await p.fill("#accounts", "@offline");
   assert.ok(await p.isChecked('input[value="none"]'));
   assert.equal(await p.inputValue("#previewMinutes"), "0");
-  await p.check('input[value="auto"]');
-  await p.click("form button[type=submit]");
+  await p.click("#autoRecord");
   await p.waitForSelector("[data-cancel=offline]");
   await p.click("#record");
   await p.fill("#accounts", "@online");
-  await p.check('input[value="auto"]');
   await p.selectOption("#quality", "sd");
   await p.fill("#interval", "15");
-  await p.check("#limitTime");
-  await p.fill("#endAt", "2099-01-01T11:00");
-  await p.click("form button[type=submit]");
+  await p.click("#autoRecord");
   await p.waitForSelector("#favoriteGrid [data-cancel=online]");
   assert.equal(await p.innerText("#favoriteCount"), "4");
   assert.equal(await p.locator("#unsavedChannels").count(), 0);
@@ -380,60 +363,38 @@ try {
   assert.equal(await p.innerText("#favoriteCount"), "4");
   assert.equal(await firstPin.getAttribute("data-pin"), "online");
   await p.click("#favoriteGrid [data-configure=online]");
-  assert.ok(await p.isChecked('input[value="auto"]'));
   assert.equal(await p.locator("#recordForm :is(input, select, button):enabled").count(), 0);
-  assert.ok(await p.isDisabled("#recordForm button[type=submit]"));
+  assert.ok(await p.isHidden("#recordForm .recordButtons"));
+  assert.equal(await p.innerText("#recordHint"), "Chỉ xem cấu hình trong khi đang ghi.");
   assert.equal(await p.inputValue("#interval"), "15");
   assert.equal(await p.inputValue("#quality"), "sd");
-  assert.equal(await p.inputValue("#endAt"), "2099-01-01T11:00");
   await p.click("#closeDialog");
   const post = (path) =>
     fetch(url + path, { method: "POST", headers: { "X-Recorder": "1" } });
   assert.equal((await post("/updateAuto?name=online&when=auto&quality=none")).status, 409);
   const unchanged = await listingNow();
   assert.ok(unchanged.active.includes(activeId));
-  assert.equal(unchanged.deadlines[activeId], new Date("2099-01-01T11:00").getTime());
+  assert.equal(unchanged.deadlines, undefined);
   assert.equal(unchanged.recordingConfigs[activeId].quality, "sd");
-  const start = Date.now() + 2300;
-  assert.equal(
-    (
-      await post(
-        "/start?name=timed&when=timer&start=" +
-          start +
-          "&end=" +
-          (start + 3500),
-      )
-    ).status,
-    200,
-  );
+  // Timed recordings no longer exist.
+  assert.equal((await post("/start?name=timed&when=timer&start=" + (Date.now() + 60000))).status, 400);
   server.kill("SIGTERM");
   await once(server, "close");
-  await new Promise((resolve) => setTimeout(resolve, 4000));
   server = startServer();
   await once(server.stdout, "data");
   const during = await listingNow();
-  assert.ok(during.active.some((k) => k.startsWith("timed-")));
+  assert.ok(!during.ids.some((k) => k.startsWith("timed-")));
   assert.ok(during.active.some((k) => k.startsWith("online-")));
   assert.ok(!during.ids.some((k) => k.startsWith("offline-")));
   assert.equal(during.plans.length, 2);
-  await new Promise((resolve) => setTimeout(resolve, 3500));
-  const after = await listingNow();
-  assert.equal(
-    after.sessions.find((s) => s.id.startsWith("timed-")).status,
-    "saved",
-  );
-  await p.click("[data-timer=quick]");
+  await p.click("[data-configure=quick]");
   await p.fill("#interval", "27");
-  await p.fill("#startAt", "2099-01-01T10:00");
-  await p.click("#recordForm button[type=submit]");
-  await p.click("[data-cancel=quick]");
-  await p.waitForSelector("[data-start=quick]:enabled");
+  await p.click("#saveRecordConfig");
+  await p.waitForSelector("dialog[open]", { state: "detached" });
   await p.reload();
   await p.click("[data-configure=quick]");
   assert.equal(await p.inputValue("#accounts"), "@quick");
   assert.equal(await p.inputValue("#interval"), "27");
-  assert.ok(await p.isChecked('input[value="now"]'));
-  assert.equal(await p.inputValue("#startAt"), "");
   const other = await browser.newPage();
   await other.addInitScript(() => {
     localStorage.setItem("liveQuality", "audio");
@@ -464,7 +425,6 @@ try {
   assert.equal(await quick.count(), 1);
   assert.equal(await quick.locator(".end").count(), 1);
   await quick.locator("[data-configure=quick]").click();
-  assert.ok(await p.isChecked('input[value="now"]'));
   assert.equal(await p.inputValue("#interval"), "27");
   assert.ok(await p.isChecked("#adaptive"));
   assert.equal(await p.inputValue("#quality"), "hd");
@@ -491,7 +451,7 @@ try {
   assert.deepEqual(restored.checks, { minutes: 5, gapSeconds: 1, jitterSeconds: 0 });
   assert.equal(restored.plans.length, 2);
   assert.equal(restored.plans.find((plan) => plan.name === "online").quality, "sd");
-  console.log("Multi-session, restart, scheduling and deletion checks passed");
+  console.log("Multi-session, restart, auto recording and deletion checks passed");
 } finally {
   await browser?.close();
   if (recorder && recorder.exitCode === null && recorder.signalCode === null) {

@@ -49,7 +49,7 @@ test("ghi chú bị ghi đè từ máy khác thì lưu lại bản cũ", () => {
 
 test("lịch: mỗi kênh một lịch, chuyển và xóa kiểm tra máy giữ", () => {
   const db = openState(":memory:");
-  const plan = { mode: "auto", quality: "none", adaptive: false, interval: 0, start: 0, end: 0 };
+  const plan = { mode: "auto", quality: "none", adaptive: false, interval: 0 };
   applyOp(db, { entity: "plan", key: "a", op: "create", payload: { ...plan, owner: "p" } }, at());
   const twice = applyOp(db, { entity: "plan", key: "A", op: "create", payload: { ...plan, owner: "s" } }, at({ remote: true, from: "s" }));
   assert.match(twice.rejected, /đã có lịch/);
@@ -113,7 +113,7 @@ test("nhập tệp JSON cũ một lần, lịch cũ thuộc máy hiện tại", 
     "channel-notes.json": { a: { tags: ["Game", "Nhạc"], note: "tối" } },
     "recording-settings.json": { defaults: { quality: "best", minutes: 30 }, channels: { a: { quality: "none", adaptive: false, previewMinutes: 10 } } },
     "checks.json": { minutes: 6, gapSeconds: 60, jitterSeconds: 2 },
-    "plans.json": [{ name: "Shop", mode: "auto", quality: "audio", adaptive: false, interval: 0, start: 0, end: 0, lastCheck: 5, disk: "", folder: "x" }],
+    "plans.json": [{ name: "Shop", mode: "auto", quality: "audio", adaptive: false, interval: 0, lastCheck: 5, disk: "", folder: "x" }],
   };
   importLegacy(db, primary, (name) => files[name]);
   importLegacy(db, primary, () => { throw Error("read twice"); });

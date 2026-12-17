@@ -53,7 +53,7 @@
       <h1>Cài đặt</h1>
       <article>
         <h2><i data-lucide="radio"></i>Kiểm tra LIVE</h2>
-        <p>Áp dụng cho mọi kênh tự ghi và hẹn giờ. Kênh vừa bật tự ghi được kiểm tra ngay.</p>
+        <p>Áp dụng cho mọi kênh tự ghi. Kênh vừa bật tự ghi được kiểm tra ngay.</p>
         <p id="checksOffline" role="status" hidden>Lịch đã lưu sẽ áp dụng khi bộ ghi khởi động.</p>
         <form id="checkForm">
           <div class="settingFields">
@@ -526,50 +526,7 @@
           spellcheck="false"
           placeholder="@tenkenh hoặc link TikTok"
         />
-        <div id="quickChannels"></div>
-        <fieldset>
-          <legend>Thời gian ghi</legend>
-          <div class="recordModes">
-            <label
-              ><input type="radio" name="when" value="now" checked /><i
-                data-lucide="radio"
-              ></i
-              >Ghi ngay</label
-            >
-            <label
-              ><input type="radio" name="when" value="timer" /><i
-                data-lucide="calendar-clock"
-              ></i
-              >Hẹn giờ</label
-            >
-            <label
-              ><input type="radio" name="when" value="auto" /><i
-                data-lucide="repeat"
-              ></i
-              >Tự động</label
-            >
-          </div>
-          <small id="timingHint" aria-live="polite"></small>
-          <div class="timingFields">
-            <label id="startField" hidden
-              >Từ lúc<input
-                type="datetime-local"
-                id="startAt"
-                disabled
-                required
-            /></label>
-            <label id="endToggle"
-              ><input type="checkbox" id="limitTime" />Hẹn giờ dừng</label
-            >
-            <label id="endField" hidden
-              >Dừng lúc<input
-                type="datetime-local"
-                id="endAt"
-                disabled
-                required
-            /></label>
-          </div>
-        </fieldset>
+        <div id="accountPreview" aria-live="polite" hidden></div>
         <fieldset>
           <legend>Nội dung ghi</legend>
           <div class="recordModes">
@@ -636,16 +593,16 @@
         <div id="err" role="alert"></div>
       </div>
       <footer>
-        <div class="recordDisk">
-          <i data-lucide="hard-drive"></i>
-          <div>Nơi lưu<small id="recordDisk"></small></div>
-        </div>
+        <small id="recordHint" aria-live="polite"></small>
         <div class="recordButtons">
-          <button type="button" id="saveRecordConfig" class="border" hidden>
+          <button type="button" id="saveRecordConfig" class="border">
             <i data-lucide="save"></i><span>Lưu</span>
           </button>
+          <button type="button" id="autoRecord" class="border">
+            <i data-lucide="repeat"></i><span>Tự động</span>
+          </button>
           <button class="primary" type="submit">
-            <i data-lucide="circle-dot"></i><span>Bắt đầu ghi</span>
+            <i data-lucide="circle-dot"></i><span>Ghi ngay</span>
           </button>
         </div>
       </footer>

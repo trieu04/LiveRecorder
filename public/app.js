@@ -1210,10 +1210,6 @@ function ownerLabel(user) {
     ? `<span class="ownerLabel"><bdi>${esc(label)}</bdi><small>${handle}</small></span>`
     : handle;
 }
-function channelChoiceLabel(user) {
-  const label = displayName(user);
-  return `<span>@${esc(user)}</span>${label ? `<small><bdi>${esc(label)}</bdi></small>` : ""}`;
-}
 async function fetchAccount(user) {
   const current = profiles.get(user);
   if (current?.expiresAt > Date.now()) return;
@@ -1225,11 +1221,8 @@ async function fetchAccount(user) {
     profiles.set(user, profile);
     if (listing()) library();
     else renderRail();
-    for (const el of document.querySelectorAll("[data-channel] .accountName")) {
-      if (el.parentElement.dataset.channel !== user) continue;
-      el.innerHTML = channelChoiceLabel(user);
-      el.dispatchEvent(new Event("profilechange", { bubbles: true }));
-    }
+    const preview = $("accountPreview");
+    if (preview?.dataset.user === user) preview.dispatchEvent(new Event("profilechange"));
   } catch {
     // Keep the handle available when TikTok cannot resolve the account.
   }
@@ -1457,10 +1450,6 @@ function updatePreview(el, s) {
     });
 }
 
-function deadlineText(s) {
-  const end = state.deadlines?.[s.activeId || s.id];
-  return end ? "Dừng lúc " + localTime(end) : "";
-}
 function cardHeader(user, tools, session) {
   const fullName = [displayName(user), "@" + user].filter(Boolean).join(" · ");
   const identity = ownerAvatar(user) +
@@ -2033,11 +2022,10 @@ const pendingActions = new Map();
 const channelErrors = new Map();
 function channelHTML(item) {
   const { id: key, session, recording, plan, pinned, count, pending, error, note, saved, remote } = item;
-  const auto = plan?.mode === "auto";
+  const auto = !!plan;
   const disabled = pending || state.recorderOnline === false ? "disabled" : "";
   const configure = recording ? "Xem cấu hình ghi" : auto ? "Cấu hình tự ghi" : "Cấu hình ghi";
-  const settings = recording || !plan || auto
-    ? `<button class="settings" data-configure="${key}" title="${configure}" aria-label="${configure} @${key}" ${pending ? "disabled" : ""}>${icon("sliders-horizontal")}</button>` : "";
+  const settings = `<button class="settings" data-configure="${key}" title="${configure}" aria-label="${configure} @${key}" ${pending ? "disabled" : ""}>${icon("sliders-horizontal")}</button>`;
   const defaults = item.defaults;
   const line = (symbol, text, title = "", extra = "") =>
     `<span class="metaItem${extra}"${title ? ` title="${attr(title)}"` : ""}>${icon(symbol)}<span>${text}</span></span>`;
@@ -2051,14 +2039,11 @@ function channelHTML(item) {
     : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
   const config = [
     plan
-      ? line(auto ? "repeat" : "calendar-clock",
-          auto ? "Tự động khi LIVE" : "Hẹn giờ" + (plan.start > Date.now() ? " từ " + localTime(plan.start) : ""),
-          "", " strong")
+      ? line("repeat", "Tự động khi LIVE", "", " strong")
       : recording ? line("hand", "Ghi thủ công", "", " strong") : line("calendar-x", "Chưa lên lịch"),
     line(type[0], typeText, "Nội dung ghi", " mediaType"),
     line("camera", capture),
   ];
-  if (plan?.end) config.push(line("flag", "Đến " + localTime(plan.end)));
   if (plan && multiNode()) {
     const home = plan.home !== plan.owner ? nodeById(plan.home)?.name : "";
     config.push(line("server", plan.ownerName ? "Máy " + esc(plan.ownerName) : "Đang chọn máy",
@@ -2080,14 +2065,10 @@ function channelHTML(item) {
     if (session.status !== "live") activity.push(line("loader", labels[session.status] || "Đang kết nối", "", " strong"));
     if (session.started)
       activity.push(line("play", "Bắt đầu " + localTime(session.started), stamp(session)));
-    const deadline = deadlineText(session);
-    if (deadline) activity.push(line("timer", deadline));
   } else {
     // Recording on another machine replaces the plan's waiting status.
     if (plan && !remote) {
-      const statusText = !auto && plan.start > Date.now()
-        ? "Chờ đến giờ"
-        : plan.status === "retry" ? "Chờ lượt thử lại"
+      const statusText = plan.status === "retry" ? "Chờ lượt thử lại"
         : plan.status === "full" ? "Máy đã đủ phiên"
         : plan.status === "assigning" ? "Đang chọn máy"
         : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
@@ -2104,7 +2085,7 @@ function channelHTML(item) {
       activity.push(`<span class="metaItem lastStats" title="Phiên gần nhất: trung bình người xem · tổng tim">
         ${icon("users")}<span>${fmt(avg)}</span>${icon("heart")}<span>${fmt(session.hearts)}</span></span>`);
   }
-  const cancel = auto ? "Tắt tự ghi" : "Hủy lịch";
+  const cancel = "Tắt tự ghi";
   const actions = [];
   let move = "";
   if (recording) {
@@ -2123,13 +2104,11 @@ function channelHTML(item) {
     // Already being recorded by another machine.
   } else if (recording) {
     // Queue the next recording while this one runs.
-    actions.push(`<button data-auto="${key}" aria-label="Tự động ghi @${key} lần LIVE sau" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>
-      <button data-timer="${key}" aria-label="Hẹn giờ ghi @${key}" ${disabled}>${icon("calendar-clock")}Hẹn giờ</button>`);
+    actions.push(`<button data-auto="${key}" aria-label="Tự động ghi @${key} lần LIVE sau" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>`);
   } else {
     const start = state.recorderOnline === false ? "Bộ ghi tắt" : pending === "now" ? "Đang bật…" : "Ghi ngay";
     actions.push(`<button data-start="${key}" aria-label="${start} @${key}" ${disabled}>${icon("circle-dot")}${start}</button>
-      <button data-auto="${key}" aria-label="Tự động ghi @${key} khi LIVE" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>
-      <button data-timer="${key}" aria-label="Hẹn giờ ghi @${key}" ${disabled}>${icon("calendar-clock")}Hẹn giờ</button>`);
+      <button data-auto="${key}" aria-label="Tự động ghi @${key} khi LIVE" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>`);
   }
   const live = item.live;
   const liveTitle = live?.live
@@ -2183,10 +2162,9 @@ function configureChannel(key) {
     const session = currentLive(active);
     const config = state.recordingConfigs?.[session.activeId || active];
     if (!config) return openBox("Cấu hình ghi", "<p>Chưa tải được cấu hình của lần ghi này.</p>");
-    return openRecorder(key, config.mode, config, true);
+    return openRecorder(key, config, true);
   }
-  const plan = state.plans?.find((p) => p.name.toLowerCase() === key && p.mode === "auto");
-  return openRecorder(key, plan ? "auto" : "now", plan);
+  return openRecorder(key, state.plans?.find((p) => p.name.toLowerCase() === key));
 }
 function showChannelSessions(key) {
   channelFilter = key;
@@ -2220,21 +2198,18 @@ function channelDetails(user) {
   let heading, status;
   if (session) {
     heading = "Cấu hình đang chạy";
-    const how = job?.mode === "auto" || plan?.mode === "auto" ? "Tự động khi LIVE"
-      : job?.mode === "timer" ? "Hẹn giờ" : "Ghi thủ công";
+    const how = job?.mode === "auto" || plan ? "Tự động khi LIVE" : "Ghi thủ công";
     status = `<strong class="recBadge">Đang ghi</strong> · ${how} · ${time(session.ms)}`;
   } else if (remote) {
     heading = "Cấu hình đang chạy";
     status = `<strong class="recBadge">Đang ghi trên ${esc(remote.nodeName)}</strong>`;
   } else if (plan) {
     heading = "Cấu hình đang chạy";
-    const auto = plan.mode === "auto";
-    const wait = !auto && plan.start > Date.now() ? "Chờ đến giờ"
-      : plan.status === "retry" ? "Chờ lượt thử lại"
+    const wait = plan.status === "retry" ? "Chờ lượt thử lại"
       : plan.status === "full" ? "Máy đã đủ phiên"
       : plan.status === "assigning" ? "Đang chọn máy"
       : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
-    status = `<strong>${auto ? "Tự động khi LIVE" : "Hẹn giờ"}</strong> · ${wait}`;
+    status = `<strong>Tự động khi LIVE</strong> · ${wait}`;
   } else {
     heading = "Cấu hình mặc định của kênh";
     status = "Chưa lên lịch";
@@ -2247,7 +2222,6 @@ function channelDetails(user) {
     ? cfg.previewMinutes ? `Ảnh LIVE mỗi ${cfg.previewMinutes} phút` : "Không lưu ảnh LIVE"
     : !hasVideo(cfg.quality) ? "Chỉ ảnh bìa"
     : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
-  const deadline = session ? deadlineText(session) : "";
   // Always shown, also when no machine is picked and the load decides.
   const machine = session ? esc(state.node?.name || "Máy này")
     : remote ? esc(remote.nodeName || "Máy khác")
@@ -2261,17 +2235,14 @@ function channelDetails(user) {
     fact("Nội dung", esc(content.trim())),
     hasVideo(cfg.quality) ? fact("Thích ứng", cfg.adaptive ? "Bật · tự hạ chất lượng khi mạng yếu" : "Tắt") : "",
     fact("Ảnh", capture),
-    !session && plan?.start && plan.mode !== "auto" ? fact("Bắt đầu", localTime(plan.start)) : "",
     session?.started ? fact("Bắt đầu", localTime(session.started)) : "",
-    deadline ? fact("Kết thúc", esc(deadline)) : (cfg.end ? fact("Kết thúc", localTime(cfg.end)) : ""),
     fact("Máy", machine),
     fact("Lưu tại", where ? esc(job?.disk || plan?.disk || where) : "", where || ""),
   ].join("");
 
   const tags = note.tags.map((tag) => `<span class="tag ${tagTone(tag)}">${esc(tag)}</span>`).join("");
   const can = state.recorderOnline !== false;
-  const editLabel = session ? "Xem cấu hình ghi" : plan?.mode === "auto" ? "Sửa cấu hình tự ghi"
-    : plan ? "" : "Sửa cấu hình kênh";
+  const editLabel = session ? "Xem cấu hình ghi" : plan ? "Sửa cấu hình tự ghi" : "Sửa cấu hình kênh";
   return `<div class="channelCard">
     <header>
       ${ownerAvatar(key)}
@@ -2294,7 +2265,7 @@ function channelDetails(user) {
     <footer>
       ${sessions.length ? `<button type="button" class="border" data-card-stats="${attr(key)}">${icon("chart-column")}Thống kê</button>
       <button type="button" class="border" data-card-sessions="${attr(key)}">${icon("library")}${sessions.length} phiên</button>` : ""}
-      ${editLabel ? `<button type="button" class="border" data-card-configure="${attr(key)}" ${!session && !can ? "disabled" : ""}>${icon("sliders-horizontal")}${editLabel}</button>` : ""}
+      <button type="button" class="border" data-card-configure="${attr(key)}" ${!session && !can ? "disabled" : ""}>${icon("sliders-horizontal")}${editLabel}</button>
     </footer>
   </div>`;
 }
@@ -2349,10 +2320,10 @@ let tagsExpanded = false;
 const tagFilterOn = () => untagged || channelTags.size > 0;
 let channelState = "all";
 const channelStates = {
-  all: "Tất cả", onair: "Đang LIVE", recording: "Đang ghi", auto: "Tự động", timer: "Hẹn giờ", idle: "Chưa lên lịch",
+  all: "Tất cả", onair: "Đang LIVE", recording: "Đang ghi", auto: "Tự động", idle: "Chưa lên lịch",
 };
 const stateOf = (item) =>
-  item.recording ? "recording" : item.plan?.mode === "auto" ? "auto" : item.plan ? "timer" : "idle";
+  item.recording ? "recording" : item.plan ? "auto" : "idle";
 function renderFavorites(users) {
   const plans = new Map((state.plans || []).map((p) => [p.name.toLowerCase(), p]));
   const pins = pinnedChannels();
@@ -2468,7 +2439,7 @@ function renderFavorites(users) {
     // Ticks and live thumbnails update in place, preserving focus and decoded photos.
     const layout = JSON.stringify([{ ...item, session: undefined }, displayName(item.id), ownerPhoto(item.id),
       state.recorderOnline, [...channelTags], multiNode() && state.nodes.map((n) => item.plan ? [n.id, n.name, n.online, nodeLoad(n)] : [n.id, n.name]),
-      recording ? [session.id, session.status, session.quality, deadlineText(session)] : session?.id,
+      recording ? [session.id, session.status, session.quality] : session?.id,
       !recording && [session?.thumb, session?.averageViewers, session?.hearts], session?.started]);
     return { ...item, layout };
   });
@@ -2575,7 +2546,7 @@ $("channelStatus").onclick = (event) => {
 $("library").onclick = async (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
-  const { configure, timer, cancel, auto, start, pin, labels, sessions, stats, save, forget, tag, open, stop } = button.dataset;
+  const { configure, cancel, auto, start, pin, labels, sessions, stats, save, forget, tag, open, stop } = button.dataset;
   if (stats) return showStats(stats);
   if (button.dataset.stopNode) {
     const machine = nodeById(button.dataset.stopNode)?.name ?? "máy khác";
@@ -2639,7 +2610,6 @@ $("library").onclick = async (event) => {
     return;
   }
   if (configure) return configureChannel(configure);
-  if (timer) return openRecorder(timer, "timer");
   const key = cancel || auto || start;
   if (!key || pendingActions.has(key)) return;
   const action = cancel ? "cancel" : auto ? "auto" : "now";
@@ -3570,17 +3540,23 @@ function confirmStop(k) {
 }
 $("record").innerHTML = icon("plus") + "Ghi phiên mới";
 $("record").onclick = () => openRecorder();
-function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
+// New recording: type a channel, its name shows below. From a channel's card or
+// details the channel is fixed; an auto plan or a running job opens its own options.
+function openRecorder(initialChannel, plan, readOnly = false) {
+  const fixed = !!initialChannel;
   const title = readOnly ? "Cấu hình đang ghi @" + initialChannel
-    : plan ? "Cấu hình tự ghi @" + initialChannel : "Ghi TikTok LIVE";
+    : plan ? "Cấu hình tự ghi @" + initialChannel
+    : fixed ? "Cấu hình ghi @" + initialChannel : "Ghi TikTok LIVE";
   openBox(title, $("recordTemplate").innerHTML);
   $("heading").insertAdjacentHTML("afterbegin", icon("radio"));
   icons();
   const form = $("recordForm"),
     quality = $("quality");
-  form.elements.when.value = when;
-  $("recordDisk").textContent = $("disk").textContent || "Trên máy";
-  $("recordDisk").title = $("storage").title;
+  const input = $("accounts");
+  const preview = $("accountPreview");
+  const submit = form.querySelector('[type="submit"]');
+  const autoButton = $("autoRecord");
+  const saveButton = $("saveRecordConfig");
   function fillConfig(config) {
     const videoMode = hasVideo(config.quality);
     form.elements.mode.value = videoMode ? "video" : config.quality;
@@ -3594,28 +3570,6 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     }
     updateMode();
   }
-  quality.onchange = updateMode;
-  // New recordings and plans may go to any machine; editing keeps the plan where it is.
-  $("nodeField").hidden = !multiNode() || !!plan;
-  if (!$("nodeField").hidden)
-    $("recordNode").innerHTML = `<option value="auto">Tự chọn theo tải</option>` + state.nodes.map((n) =>
-      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.maxVideo === 0 ? " · không ghi hình" : ""}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
-  let selectedUser = initialChannel?.toLowerCase();
-  fillConfig(plan || channelConfig(selectedUser));
-  if (plan) {
-    form.classList.add(readOnly ? "viewRecording" : "editAuto");
-    for (const key of ["start", "end"]) {
-      if (!plan[key]) continue;
-      if (key === "end") $("limitTime").checked = true;
-      const date = new Date(plan[key]);
-      $(key + "At").value = new Date(plan[key] - date.getTimezoneOffset() * 60000)
-        .toISOString().slice(0, 16);
-    }
-    $("recordDisk").textContent = plan.disk || "Trên máy";
-    $("recordDisk").title = plan.folder || plan.disk || "Trên máy";
-    form.querySelector("footer button i, footer button svg").outerHTML = icon("check");
-    icons();
-  }
   function updateMode() {
     const mode = form.elements.mode.value;
     updateAdaptive($("adaptive"), mode === "video" ? quality.value : mode);
@@ -3625,74 +3579,83 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       quality.disabled =
         mode !== "video";
   }
+  quality.onchange = updateMode;
   for (const radio of form.elements.mode) radio.onchange = updateMode;
-  const input = $("accounts");
+  // New recordings and plans may go to any machine; editing keeps the plan where it is.
+  $("nodeField").hidden = !multiNode() || !!plan;
+  if (!$("nodeField").hidden)
+    $("recordNode").innerHTML = `<option value="auto">Tự chọn theo tải</option>` + state.nodes.map((n) =>
+      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.maxVideo === 0 ? " · không ghi hình" : ""}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
+  let selectedUser = initialChannel?.toLowerCase();
+  fillConfig(plan || channelConfig(selectedUser));
   if (initialChannel) input.value = "@" + initialChannel;
-  input.readOnly = !!plan;
-  const submit = form.querySelector('[type="submit"]');
-  const channels = new Map();
-  const active = new Set(state.active.map((k) => name(k).toLowerCase()));
-  const modes = new Map((state.plans || []).map((p) => [p.name.toLowerCase(), p.mode]));
-  const pins = pinnedChannels();
-  for (const channel of [
-    ...pins,
-    ...savedChannels(),
-    ...(state.plans || []).map((p) => p.name),
-    ...state.ids.map(name),
-  ]) {
-    const key = channel.toLowerCase();
-    if (!channels.has(key)) channels.set(key, channel);
-  }
-  const quickChannels = $("quickChannels");
-  function renderChannels() {
-    const choices = [...channels].map(([key, channel]) => {
-      // A recording channel can still get an auto or timer plan for later.
-      const busy = modes.has(key) || (active.has(key) && form.elements.when.value === "now");
-      const label = active.has(key) ? "Đang ghi"
-        : modes.get(key) === "auto" ? "Tự động" : "Có lịch";
-      return `<button type="button" data-channel="${key}" ${busy ? "disabled" : ""}>${pins.has(key) ? icon("pin") : ""}<span class="accountName">${channelChoiceLabel(channel)}</span>${active.has(key) || modes.has(key) ? `<span class="channelStatus">${label}</span>` : ""}</button>`;
-    }).join("");
-    quickChannels.innerHTML = choices
-      ? `<div class="channelChoices">${choices}</div><p role="status" hidden>Không có kênh phù hợp trong danh sách.</p>`
-      : "";
+  // The channel of a card or details popup cannot be changed here.
+  input.readOnly = fixed;
+  form.classList.toggle("fixedChannel", fixed);
+  if (readOnly) form.classList.add("viewRecording");
+  // Editing an auto plan only saves its options.
+  if (plan && !readOnly) {
+    form.classList.add("editAuto");
+    saveButton.hidden = autoButton.hidden = true;
+    submit.innerHTML = icon("check") + "<span>Lưu cấu hình</span>";
     icons();
   }
+  const labels = new Map([submit, autoButton, saveButton].map((b) => [b, b.querySelector("span").textContent]));
+
   function recorderAccount() {
     const value = input.value.trim();
     const url = value.match(/^https:\/\/(?:www\.|m\.)?tiktok\.com\/@?(\w[\w.]{0,63})(?:\/live)?\/?(?:[?#]\S*)?$/i);
     return url ? "@" + url[1] : value;
   }
+  const userOf = () => recorderAccount().match(accountPattern)?.[1].toLowerCase();
+  // What the typed channel is doing now, so only the possible actions stay enabled.
+  function channelNow(key) {
+    if (!key) return {};
+    const recording = state.active.some((k) => name(k).toLowerCase() === key);
+    const remote = state.remoteJobs?.find((j) => j.name === key);
+    const auto = state.plans?.some((p) => p.name.toLowerCase() === key);
+    return { recording, remote, auto };
+  }
+  // Avatar, TikTok name and status of the typed channel, from what the page knows.
+  function showAccount() {
+    const key = userOf();
+    preview.hidden = !key;
+    preview.dataset.user = key ?? "";
+    if (!key) return updateButtons();
+    const label = displayName(key);
+    const { recording, remote, auto } = channelNow(key);
+    const status = [
+      isOnAir(key) && '<span class="onAirBadge">Đang LIVE</span>',
+      recording && "Đang ghi",
+      remote && "Đang ghi trên " + esc(remote.nodeName || "máy khác"),
+      auto && !plan && "Đã bật tự động",
+    ].filter(Boolean).join(" · ");
+    preview.innerHTML = ownerAvatar(key) +
+      `<span><strong>${label ? `<bdi>${esc(label)}</bdi>` : "@" + esc(key)}</strong>` +
+      (label || status ? `<small>${[label && "@" + esc(key), status].filter(Boolean).join(" · ")}</small>` : "") + "</span>";
+    updateButtons();
+  }
+  // Ask for the TikTok name once the typing pauses; answers are cached for 15 minutes.
+  let lookup;
+  function findName(wait = 1000) {
+    clearTimeout(lookup);
+    const key = userOf();
+    if (key && !displayName(key)) lookup = setTimeout(() => void fetchAccount(key), wait);
+  }
+  preview.addEventListener("profilechange", showAccount);
+  function updateButtons() {
+    if (readOnly || plan) return;
+    const { recording, remote, auto } = channelNow(userOf());
+    // A recording channel can still turn on auto recording for its next LIVE.
+    submit.disabled = !!(recording || remote || auto);
+    autoButton.disabled = !!auto;
+    $("recordHint").textContent = auto ? "Kênh đã bật tự động. Sửa cấu hình từ thẻ kênh."
+      : recording || remote ? "Kênh đang được ghi. Có thể bật Tự động cho lần LIVE sau." : "";
+  }
   input.onblur = () => {
     input.value = recorderAccount();
+    if (!input.readOnly) findName(0);
   };
-  function searchText(text) {
-    return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
-  }
-  let query = "";
-  function selectAccount() {
-    const key = recorderAccount().match(accountPattern)?.[1].toLowerCase();
-    if (key !== selectedUser) {
-      const config = channelConfig(key);
-      // Preserve manual choices when entering a new name without a saved config.
-      if (config !== recordingDefaults || channelConfig(selectedUser) !== recordingDefaults)
-        fillConfig(config);
-      selectedUser = key;
-    }
-    updateSelection();
-  }
-  function updateSelection() {
-    const key = recorderAccount().match(accountPattern)?.[1].toLowerCase();
-    let found = false;
-    for (const button of quickChannels.querySelectorAll("[data-channel]")) {
-      const user = button.dataset.channel;
-      button.hidden = !user.includes(query) && !searchText(displayName(user)).includes(query);
-      button.setAttribute("aria-pressed", key === user);
-      if (!button.hidden) found = true;
-    }
-    const empty = quickChannels.querySelector('[role="status"]');
-    if (empty) empty.hidden = found;
-  }
-  quickChannels.addEventListener("profilechange", updateSelection);
   const invalidChannel = "Chỉ nhập một tên kênh TikTok hoặc một URL LIVE.";
   input.onpaste = (event) => {
     // Single-line inputs silently join lines when pasting.
@@ -3704,47 +3667,29 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   };
   input.oninput = () => {
     $("err").textContent = "";
-    query = searchText(recorderAccount().replace(/^@/, ""));
-    selectAccount();
-    quickChannels.scrollTop = 0;
-  };
-  quickChannels.onclick = (e) => {
-    const channel = e.target.closest("button")?.dataset.channel;
-    if (!channel) return;
-    input.value = "@" + channels.get(channel);
-    $("err").textContent = "";
-    query = "";
-    selectAccount();
-  };
-  function timing() {
-    const mode = form.elements.when.value;
-    if (!plan && quickChannels.childElementCount) {
-      renderChannels();
-      updateSelection();
+    const key = userOf();
+    if (key !== selectedUser) {
+      const config = channelConfig(key);
+      // Preserve manual choices when entering a new name without a saved config.
+      if (config !== recordingDefaults || channelConfig(selectedUser) !== recordingDefaults)
+        fillConfig(config);
+      selectedUser = key;
     }
-    $("startField").hidden = $("startAt").disabled = mode !== "timer";
-    $("endField").hidden = $("endAt").disabled = !$("limitTime").checked;
-    submit.querySelector("span").textContent = plan ? "Lưu cấu hình" : {
-      now: "Bắt đầu ghi",
-      timer: "Đặt lịch ghi",
-      auto: "Bật tự ghi",
-    }[mode];
-  }
-  for (const radio of form.elements.when) radio.onchange = timing;
-  $("limitTime").onchange = timing;
-  if (!plan) {
-    renderChannels();
-    updateSelection();
-  }
-  timing();
+    showAccount();
+    findName();
+  };
+  showAccount();
+  findName();
   if (readOnly) {
-    $("timingHint").textContent = "Chỉ xem cấu hình trong khi đang ghi.";
+    $("recordHint").textContent = "Chỉ xem cấu hình trong khi đang ghi.";
     $("intervalHelp").hidden = true;
+    form.querySelector(".recordButtons").hidden = true;
     for (const field of form.querySelectorAll("input, select, button")) field.disabled = true;
     form.onsubmit = (event) => event.preventDefault();
     $("closeDialog").focus();
     return;
   }
+  if (fixed) form.querySelector("fieldset input:checked")?.focus();
   // Channel and options from the form, or null after showing what is wrong.
   function readOptions() {
     const mode = form.elements.mode.value;
@@ -3770,17 +3715,28 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       if (!field.disabled && !field.reportValidity()) return null;
     return { mode, selectedQuality, adaptive, account, user };
   }
+  const buttons = [submit, autoButton, saveButton];
+  function busy(button, text) {
+    for (const b of buttons) b.disabled = true;
+    form.querySelector(".recordFields").inert = true;
+    button.querySelector("span").textContent = text;
+  }
+  function idle() {
+    form.querySelector(".recordFields").inert = false;
+    for (const b of buttons) {
+      b.disabled = false;
+      b.querySelector("span").textContent = labels.get(b);
+    }
+    updateButtons();
+  }
   // Keeps the options for this channel without recording now.
-  const saveButton = $("saveRecordConfig");
-  saveButton.hidden = !!plan;
   saveButton.onclick = async () => {
     if (saveButton.disabled) return;
     $("err").textContent = "";
     const options = readOptions();
     if (!options) return;
     const { mode, selectedQuality, adaptive, user } = options;
-    saveButton.disabled = submit.disabled = true;
-    saveButton.querySelector("span").textContent = "Đang lưu…";
+    busy(saveButton, "Đang lưu…");
     try {
       state.recordingSettings = await api("/channel-settings", true, {
         name: user, quality: selectedQuality, adaptive,
@@ -3790,16 +3746,16 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       if (form.isConnected && modal.open) modal.close();
       library();
     } catch (err) {
-      if (form.isConnected && modal.open) $("err").textContent = err.message;
-    } finally {
-      saveButton.disabled = submit.disabled = false;
-      saveButton.querySelector("span").textContent = "Lưu";
+      if (form.isConnected && modal.open) {
+        $("err").textContent = err.message;
+        idle();
+      }
     }
   };
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = submit;
-    if (btn.disabled) return;
+  // Records now, turns on auto recording, or saves the auto plan being edited.
+  async function start(when, button) {
+    if (button.disabled) return;
+    $("err").textContent = "";
     const options = readOptions();
     if (!options) return;
     const { mode, selectedQuality, adaptive, account, user } = options;
@@ -3808,27 +3764,15 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
         "Máy chủ chưa hỗ trợ bộ ghi riêng. Chờ các phiên cũ kết thúc, chạy lại pnpm run web rồi tải lại trang.";
       return;
     }
-    const timingParams = new URLSearchParams({
-      when: form.elements.when.value,
-    });
-    for (const key of ["start", "end"]) {
-      const field = $(key + "At");
-      if (!field.disabled)
-        timingParams.set(key, new Date(field.value).getTime());
-    }
-    btn.disabled = true;
-    saveButton.disabled = true;
-    form.querySelector(".recordFields").inert = true;
-    btn.querySelector("span").textContent = plan ? "Đang lưu…" : "Đang bắt đầu…";
-    $("err").textContent = "";
-    timingParams.set("name", account);
-    timingParams.set("interval", $("interval").disabled ? "0" : $("interval").value);
-    if (mode === "none") timingParams.set("previewMinutes", $("previewMinutes").value);
-    timingParams.set("quality", selectedQuality);
-    timingParams.set("adaptive", adaptive);
-    if (!$("nodeField").hidden) timingParams.set("node", $("recordNode").value);
+    const params = new URLSearchParams({ when, name: account });
+    params.set("interval", $("interval").disabled ? "0" : $("interval").value);
+    if (mode === "none") params.set("previewMinutes", $("previewMinutes").value);
+    params.set("quality", selectedQuality);
+    params.set("adaptive", adaptive);
+    if (!$("nodeField").hidden) params.set("node", $("recordNode").value);
+    busy(button, plan ? "Đang lưu…" : when === "auto" ? "Đang bật…" : "Đang bắt đầu…");
     try {
-      const result = await api((plan ? "/updateAuto?" : "/start?") + timingParams, true);
+      const result = await api((plan ? "/updateAuto?" : "/start?") + params, true);
       if (result.warning) channelErrors.set(user.toLowerCase(), result.warning);
       else channelErrors.delete(user.toLowerCase());
       if (result.node && result.node !== state.node?.id)
@@ -3843,13 +3787,16 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     } catch (err) {
       if (form.isConnected && modal.open) {
         $("err").textContent = err.message;
-        form.querySelector(".recordFields").inert = false;
-        btn.disabled = saveButton.disabled = false;
-        timing();
-        if (!plan) input.focus();
+        idle();
+        if (!fixed) input.focus();
       }
     }
     refresh();
+  }
+  autoButton.onclick = () => start("auto", autoButton);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    start(plan ? "auto" : "now", submit);
   };
 }
 let tick = 0;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { channelOf, deleteRecording, ingest, openEvents, recordingData } from "../../src/db/events.js";
+import { channelOf, deleteRecording, ingest, liveTotals, openEvents, recordingData } from "../../src/db/events.js";
 import { reduceRecording } from "../../src/channel-stats.js";
 import { statsAverage } from "../../src/analysis.js";
 
@@ -100,6 +100,31 @@ test("Tệp ngắn đi thì nạp lại từ đầu, đóng phiên lưu summary"
   const rec = db.get("SELECT closed, summary FROM recordings WHERE id = ?", id);
   assert.deepEqual([rec.closed, JSON.parse(rec.summary).peakViewers], [1, 3]);
   assert.equal(db.get("SELECT count(*) AS n FROM recordings").n, 1);
+});
+
+test("Tổng bình luận và xu của một phiên live đếm trùng một lần", async (t) => {
+  const first = session(t);
+  const second = join(first, "..", "host.x-2026-12-01T13-30-00.000Z-def456");
+  mkdirSync(second);
+  const db = openEvents(":memory:");
+  t.after(() => db.close());
+  const rose = { ...user, giftId: "5655", gift: "Rose", diamondsPerGift: 1, groupId: "g" };
+  writeFileSync(join(first, "events.jsonl"),
+    row(0, "connected", { roomId: "77" }) +
+    row(1000, "chat", { ...user, comment: "a", messageId: "m1" }) +
+    row(2000, "chat", { ...user, comment: "b" }) +
+    row(3000, "gift", { ...rose, repeatCount: 2, messageId: "g1" }) +
+    row(4000, "gift", { ...rose, repeatCount: 5, messageId: "g2" }));
+  // The second recording of the same room saw m1 again.
+  writeFileSync(join(second, "events.jsonl"),
+    row(0, "connected", { roomId: "77" }) +
+    row(1000, "chat", { ...user, comment: "a", messageId: "m1" }) +
+    row(2000, "chat", { ...user, comment: "c", messageId: "m3" }) +
+    row(3000, "gift", { ...user, giftId: "999999", gift: "Lạ", repeatCount: 1, messageId: "g3" }));
+  const a = (await ingest(db, { nodeId: "n1", dir: first })).id;
+  const b = (await ingest(db, { nodeId: "n1", dir: second })).id;
+  assert.deepEqual(liveTotals(db, [a]), { chat: 2, coins: 5, unknownCoins: 0 });
+  assert.deepEqual(liveTotals(db, [a, b]), { chat: 3, coins: 5, unknownCoins: 1 });
 });
 
 test("Tên kênh lấy từ tên thư mục phiên", () => {

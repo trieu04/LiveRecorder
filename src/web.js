@@ -5,7 +5,7 @@ import { imageUrl, interaction } from "./participants.js";
 import { recordingRoot, configure, storage, indexSessions, archiveSessions, recordingBytes, local } from "./storage.js";
 import { base } from "./paths.js";
 import { localNode } from "./node.js";
-import { deleteRecording, ingest, ingestSystem, openEvents, systemEvents } from "./db/events.js";
+import { deleteRecording, ingest, ingestSystem, liveTotals, openEvents, systemEvents } from "./db/events.js";
 import { change, queue, stateDb } from "./shared-state.js";
 import { nodes as listNodes } from "./db/state.js";
 import { systemFile } from "./system-events.js";
@@ -156,6 +156,35 @@ async function viewerStats(dir, summary) {
     return { averageViewers: summary.averageViewers, viewerMs: summary.viewerMs ?? 0 };
   const csv = await readFile(join(dir, "stats.csv"), "utf8").catch(() => "");
   return csv ? statsAverage(csv) : { averageViewers: null, viewerMs: 0 };
+}
+
+// Comments and coins per live for the session rail, read from events.sqlite.
+// A live is counted again only after one of its recordings stored more lines.
+const totalsCache = new Map();
+function attachTotals(grouped, index) {
+  events ??= openEvents();
+  const nodeId = localNode().id;
+  const seen = new Set();
+  for (const live of grouped) {
+    seen.add(live.id);
+    const recs = live.sources
+      .map((s) => events.get("SELECT id, ingested_lines FROM recordings WHERE node_id = ? AND folder = ?",
+        index.get(s.id)?.node ?? nodeId, s.id))
+      .filter(Boolean);
+    if (!recs.length) continue;
+    const key = recs.map((r) => r.id + ":" + r.ingested_lines).join("/");
+    let cached = totalsCache.get(live.id);
+    if (cached?.key !== key) {
+      try {
+        cached = { key, totals: liveTotals(events, recs.map((r) => r.id)) };
+      } catch {
+        continue;
+      }
+      totalsCache.set(live.id, cached);
+    }
+    Object.assign(live, cached.totals);
+  }
+  for (const id of totalsCache.keys()) if (!seen.has(id)) totalsCache.delete(id);
 }
 
 async function describe(id, entry, jobs, interrupted) {
@@ -675,6 +704,7 @@ const server = createServer(async (req, res) => {
           }),
         );
         const grouped = lives(sessions, jobs);
+        if (path === "/sessions") attachTotals(grouped, index);
         if (path === "/live.m3u8") {
           const group = grouped.find(
             (s) => s.id === url.searchParams.get("id"),

@@ -3,6 +3,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setImmediate as yieldLoop } from "node:timers/promises";
+import { giftEvents } from "../../public/gifts.js";
 import { types, viewerAverage } from "../analysis.js";
 import { personKey } from "../participants.js";
 import { dataPath } from "../paths.js";
@@ -430,6 +431,22 @@ export function recordingData(db, id, { dedupe = false, names = true } = {}) {
     people,
     ...viewerAverage(samples),
   };
+}
+
+// Comments and gift coins of one live, for the session rail. recIds are its
+// recordings in order; a comment stored by two of them counts once.
+export function liveTotals(db, recIds) {
+  const marks = recIds.map(() => "?").join(",");
+  const typeOf = (name) => db.get("SELECT id FROM event_types WHERE name = ?", name)?.id ?? -1;
+  // "+type" keeps SQLite on events_recording; the type index scans every recording.
+  const chat = db.get(`SELECT count(DISTINCT message_id) + coalesce(sum(message_id IS NULL), 0) AS n
+    FROM events WHERE +type = ? AND recording_id IN (${marks})`, typeOf("chat"), ...recIds).n;
+  const gift = typeOf("gift");
+  const rows = recIds.flatMap((id) => db.all(`SELECT ${giftColumns} FROM events e
+    LEFT JOIN users u ON u.id = e.user_id
+    WHERE e.recording_id = ? AND +e.type = ? ORDER BY e.line`, id, gift).map(giftRow));
+  const { coins, unknown } = giftEvents(rows);
+  return { chat, coins, unknownCoins: unknown };
 }
 
 // Latest display names for people picked by summarize().

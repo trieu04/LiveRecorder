@@ -36,6 +36,12 @@
         ><i data-lucide="search"></i
         ><input type="search" id="railSearch" placeholder="Tìm phiên…" aria-label="Tìm phiên"
       /></label>
+      <div id="railMetrics" role="group" aria-label="Số liệu trên mỗi phiên">
+        <button data-metric="viewers" aria-pressed="false" title="Mắt xem" aria-label="Mắt xem"><i data-lucide="eye"></i></button>
+        <button data-metric="hearts" aria-pressed="false" title="Tổng tim" aria-label="Tổng tim"><i data-lucide="heart"></i></button>
+        <button data-metric="chat" aria-pressed="false" title="Bình luận" aria-label="Bình luận"><i data-lucide="message-circle"></i></button>
+        <button data-metric="coins" aria-pressed="false" title="Xu" aria-label="Xu"><i data-lucide="coins"></i></button>
+      </div>
       <h2 id="railLiveHead">Đang ghi</h2>
       <div id="railLive"></div>
       <h2>Đã ghi <em id="railCount"></em></h2>

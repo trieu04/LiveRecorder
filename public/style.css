@@ -3803,6 +3803,94 @@ body.reviewing #sessionRail {
   min-height: 34px;
   padding: 6px 10px;
 }
+/* Each number keeps its own color on the toggle and in the rows. */
+#railMetrics [data-metric="viewers"],
+.railStat.viewers {
+  --c: #2f6fe4;
+  --bg: #e7efff;
+}
+#railMetrics [data-metric="hearts"],
+.railStat.hearts {
+  --c: #e5294f;
+  --bg: #fde6eb;
+}
+#railMetrics [data-metric="chat"],
+.railStat.chat {
+  --c: #0e9a6a;
+  --bg: #dcf4ea;
+}
+#railMetrics [data-metric="coins"],
+.railStat.coins {
+  --c: #c98a00;
+  --bg: #fcf0d4;
+}
+#railMetrics {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 0 0 4px;
+}
+#railMetrics button {
+  min-height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--c);
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+#railMetrics button[aria-pressed="false"] svg {
+  opacity: 0.55;
+}
+#railMetrics button:hover {
+  background: var(--bg);
+  color: var(--c);
+}
+#railMetrics button:hover svg {
+  opacity: 1;
+}
+#railMetrics button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--c) 35%, white);
+  background: var(--bg);
+}
+#railMetrics svg {
+  width: 14px;
+  height: 14px;
+  transition: opacity 0.15s;
+}
+/* One line of the chosen numbers under each session. */
+.railStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.railStat {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.railStat svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: var(--c);
+}
+#sessionRail [aria-current="page"] .railStats {
+  color: #5b45b8;
+}
+#sessionRail .railSession:has(.railStats) {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+.railSession .railStats {
+  flex-basis: 100%;
+}
 #sessionRail h2 {
   display: flex;
   justify-content: flex-start;

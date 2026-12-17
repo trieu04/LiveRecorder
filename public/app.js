@@ -2770,6 +2770,39 @@ const railLimit = 5;
 const railOpen = new Set();
 const railAll = new Set();
 let railSeen;
+// Toggles under the search add a line of numbers to every session row.
+const railMetricList = [
+  ["viewers", "eye"],
+  ["hearts", "heart"],
+  ["chat", "message-circle"],
+  ["coins", "coins"],
+];
+const railMetrics = new Set(
+  (localStorage.getItem("railMetrics") ?? "").split(",").filter((m) => railMetricList.some(([k]) => k === m)),
+);
+// Four numbers share one line of a 260px rail: "42,2N", "117N", "1,23Tr".
+const railCompact = new Intl.NumberFormat("vi-VN", { notation: "compact", maximumSignificantDigits: 3 });
+const railNumber = (n) => (n == null ? "—" : n >= 10000 ? railCompact.format(n).replace(/\s/g, "") : fmt(n));
+function railStats(s, live) {
+  if (!railMetrics.size) return "";
+  const missingCoins = s.unknownCoins > 0;
+  const values = {
+    viewers: [s.viewers, live ? "Người xem hiện tại" : "Người xem cao nhất", fmt(s.viewers)],
+    hearts: [s.hearts, "Tổng tim", fmt(s.hearts)],
+    chat: [s.chat, "Bình luận", fmt(s.chat)],
+    coins: [
+      missingCoins && !s.coins ? null : s.coins,
+      "Xu quà",
+      s.coins == null ? "—" : coinText(s.coins, missingCoins),
+    ],
+  };
+  const items = railMetricList.filter(([key]) => railMetrics.has(key)).map(([key, glyph]) => {
+    const [value, label, full] = values[key];
+    const more = key === "coins" && missingCoins && s.coins ? "+" : "";
+    return `<span class="railStat ${key}" title="${attr(label + ": " + full)}">${icon(glyph)}${railNumber(value)}${more}</span>`;
+  });
+  return `<span class="railStats">${items.join("")}</span>`;
+}
 function railItem(s) {
   const user = name(s.id);
   const live = state.active.includes(s.id);
@@ -2779,12 +2812,13 @@ function railItem(s) {
     title="${attr((label ? label + " · " : "") + "@" + user + " · " + stamp(s))}">
     ${ownerAvatar(user)}
     <span class="railText"><span>${label ? esc(label) : "@" + esc(user)}</span>
-      <small>${live ? '<i class="liveDot"></i>' : ""}${s.started ? localTime(s.started) : "—"} · ${time(s.ms)}</small></span>
+      <small>${live ? '<i class="liveDot"></i>' : ""}${s.started ? localTime(s.started) : "—"} · ${time(s.ms)}</small>
+      ${railStats(s, live)}</span>
   </button>`;
 }
 function railSession(s, current) {
   return `<button data-rail="${s.id}" class="railSession" ${s.id === current ? 'aria-current="page"' : ""}
-    title="${attr(stamp(s))}"><span>${s.started ? localTime(s.started) : "—"}</span><small>${time(s.ms)}</small></button>`;
+    title="${attr(stamp(s))}"><span>${s.started ? localTime(s.started) : "—"}</span><small>${time(s.ms)}</small>${railStats(s, false)}</button>`;
 }
 function railGroup([user, rows], current, searching) {
   const label = displayName(user);
@@ -2842,10 +2876,21 @@ function renderRail() {
   icons();
 }
 $("railSearch").oninput = renderRail;
+function showRailMetrics() {
+  for (const b of $("railMetrics").querySelectorAll("button"))
+    b.setAttribute("aria-pressed", railMetrics.has(b.dataset.metric));
+}
+showRailMetrics();
 $("sessionRail").onclick = (event) => {
   const b = event.target.closest("button");
   if (!b) return;
-  const { rail: key, railGroup: group, railMore: more } = b.dataset;
+  const { rail: key, railGroup: group, railMore: more, metric } = b.dataset;
+  if (metric) {
+    railMetrics.has(metric) ? railMetrics.delete(metric) : railMetrics.add(metric);
+    localStorage.setItem("railMetrics", [...railMetrics].join(","));
+    showRailMetrics();
+    return renderRail();
+  }
   if (key) return selectSession(key);
   if (group) railOpen.has(group) ? railOpen.delete(group) : railOpen.add(group);
   if (more) railAll.has(more) ? railAll.delete(more) : railAll.add(more);

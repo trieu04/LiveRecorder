@@ -19,7 +19,7 @@ export const tables = {
   settings: { key: ["key"], entity: "option" },
 };
 const columns = {
-  nodes: ["id", "name", "role", "max_jobs", "video", "last_seen", "revoked_at", "rev"],
+  nodes: ["id", "name", "role", "max_jobs", "max_video", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
   channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "rev"],
@@ -77,6 +77,8 @@ function rows(table, ...list) {
 }
 
 const bool = (value) => (value ? 1 : 0);
+// A recording with a picture counts against max_video, others against max_jobs.
+export const isVideo = (quality) => !["none", "audio"].includes(quality ?? "none");
 function int(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw Error(label);
   return value;
@@ -242,8 +244,8 @@ const handlers = {
       const current = db.get("SELECT * FROM nodes WHERE id = ?", id);
       if (!current) return { rejected: "Không tìm thấy máy." };
       const next = { ...current };
-      if (p.max_jobs !== undefined) next.max_jobs = int(p.max_jobs, 0, 100, "Số phiên tối đa phải từ 0 đến 100.");
-      if (p.video !== undefined) next.video = bool(p.video);
+      if (p.max_jobs !== undefined) next.max_jobs = int(p.max_jobs, 0, 100, "Số kênh dữ liệu tối đa phải từ 0 đến 100.");
+      if (p.max_video !== undefined) next.max_video = int(p.max_video, 0, 100, "Số kênh hình tối đa phải từ 0 đến 100.");
       if (p.name !== undefined) next.name = String(p.name).trim().slice(0, 64) || current.name;
       next.rev = stamp(db, ctx, current.rev);
       upsert(db, "nodes", next);
@@ -337,7 +339,7 @@ export function setLocalSetting(db, key, value) {
 }
 
 export function nodes(db) {
-  return db.all("SELECT id, name, role, max_jobs, video, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
+  return db.all("SELECT id, name, role, max_jobs, max_video, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
 }
 
 // Outbox (secondary).

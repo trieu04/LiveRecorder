@@ -155,6 +155,26 @@ try {
   // Home has room again and the plan is idle: it goes back to osv.
   await until(async () => (await plan(osv, "p1")).owner === osvId, { message: "p1 did not return home" });
 
+  step("Kênh có hình có giới hạn riêng");
+  // osv: data slots full (1/1) but one video slot; the Mac takes no video.
+  await osv.post(`/nodes?id=${osvId}&maxJobs=1&maxVideo=1`);
+  await osv.post(`/nodes?id=${macId}&maxVideo=0`);
+  await until(async () => (await sessions(mac)).nodes.find((n) => n.id === macId)?.maxVideo === 0, { message: "maxVideo not synced" });
+  await osv.live(["busy", "v1", "v2"]);
+  await osv.post(`/start?name=busy&when=now&quality=none&node=${osvId}`);
+  await until(async () => (await sessions(osv)).active.length === 1, { message: "busy not recording" });
+  const v1 = await osv.post(`/start?name=v1&when=now&quality=sd`);
+  assert.ok(!v1.node || v1.node === osvId, "video went to a machine without video slots");
+  await until(async () => (await sessions(osv)).active.some((id) => id.startsWith("v1")), { message: "v1 not on osv" });
+  const load = (await sessions(osv)).nodes.find((n) => n.id === osvId);
+  assert.equal(load.jobs, 1);
+  assert.equal(load.videoJobs, 1);
+  await assert.rejects(osv.post(`/start?name=v2&when=now&quality=sd&node=${osvId}`), /kênh có hình/);
+  await assert.rejects(osv.post(`/start?name=v2&when=now&quality=none&node=${osvId}`), /kênh dữ liệu/);
+  await osv.live([]);
+  await until(async () => !(await sessions(osv)).active.length, { message: "video jobs did not end" });
+  await osv.post(`/nodes?id=${macId}&maxVideo=2`);
+
   step("Chuyển lịch bằng tay");
   await osv.post(`/transfer?name=homeplan&to=${osvId}`);
   await until(async () => (await plan(mac, "homeplan"))?.owner === osvId, { message: "manual move not on mac" });

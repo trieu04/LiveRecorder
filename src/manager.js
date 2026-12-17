@@ -9,7 +9,7 @@ import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
 import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
 import { Ingester, ingestSystem, openEvents } from "./db/events.js";
-import { bumpRev, plans as allPlans, setRuntime } from "./db/state.js";
+import { bumpRev, isVideo, plans as allPlans, setRuntime } from "./db/state.js";
 import { Hub, startSyncServer } from "./sync/server.js";
 import { SyncClient } from "./sync/client.js";
 import { timing } from "./sync/timing.js";
@@ -99,9 +99,17 @@ async function runManager() {
   let checkErrors = 0;
   let checkErrorAt = 0;
   const ownRow = () => db.get("SELECT * FROM nodes WHERE id = ?", node.id);
-  // Hard limit on parallel recordings; a standalone machine has none.
-  const maxJobs = () => (node.role === "standalone" ? Infinity : ownRow()?.max_jobs ?? Infinity);
-  const full = () => jobs.size >= maxJobs();
+  // Hard limits on parallel recordings, one for data-only and one for video;
+  // a standalone machine has none.
+  const limit = (column) => (node.role === "standalone" ? Infinity : ownRow()?.[column] ?? Infinity);
+  const maxJobs = () => limit("max_jobs");
+  const maxVideo = () => limit("max_video");
+  const running = (video) => [...jobs.values()].filter((j) => isVideo(j.quality) === video).length;
+  const full = (quality) => {
+    const video = isVideo(quality);
+    return running(video) >= (video ? maxVideo() : maxJobs());
+  };
+  const finite = (n) => (Number.isFinite(n) ? n : null);
   const checks = new LiveChecks(readChecks());
   // LIVE state is separate from recording: one answer per channel, shared by
   // auto plans and saved channels, so a channel never costs two requests.
@@ -165,9 +173,13 @@ async function runManager() {
     }
   }
   function record(config) {
-    if (full()) {
+    if (full(config.quality)) {
       systemEvent("noCapacity", { channel: config.name, jobs: jobs.size });
-      return { error: `Máy này đã ghi đủ ${maxJobs()} phiên.` };
+      return {
+        error: isVideo(config.quality)
+          ? `Máy này đã ghi đủ ${maxVideo()} kênh có hình.`
+          : `Máy này đã ghi đủ ${maxJobs()} kênh dữ liệu.`,
+      };
     }
     const { name, interval, quality } = config;
     const disk = config.disk ?? currentDisk();
@@ -274,7 +286,7 @@ async function runManager() {
       plan.status = "waiting";
       // A plan added during a manual recording waits until that job ends.
       if (live && !jobs.has(key)) {
-        if (full()) return void handoff(key, lives.get(key));
+        if (full(plan.config.quality)) return void handoff(key, lives.get(key));
         record(plan.config);
         if (mode === "timer") remove(key);
       }
@@ -443,7 +455,8 @@ async function runManager() {
       const list = client.view?.nodes ?? [];
       // This machine's own numbers are always current, even offline.
       const own = { id: node.id, name: node.name, role: "secondary", maxJobs: ownRow()?.max_jobs ?? null,
-        video: !!(ownRow()?.video ?? 1), online: true, jobs: jobs.size, recording: [...jobs.keys()], plans: plans.size };
+        maxVideo: ownRow()?.max_video ?? null, online: true, jobs: running(false), videoJobs: running(true),
+        recording: [...jobs.keys()], plans: plans.size };
       return [...list.filter((n) => n.id !== node.id), own];
     }
     return [];
@@ -494,7 +507,7 @@ async function runManager() {
           nextAt: nextRound,
         },
         online: !stopping,
-        node: { id: node.id, name: node.name, role: node.role, maxJobs: Number.isFinite(maxJobs()) ? maxJobs() : null },
+        node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()) },
         sync: hub ? { role: "primary", online: true } : client?.info() ?? null,
         nodes: [...load.values()],
         // Recordings running on other machines, for the channel list.
@@ -564,7 +577,7 @@ async function runManager() {
       if (row.owner === data.to) return {};
       const target = machines().get(data.to);
       if (!target) return { error: "Không tìm thấy máy" };
-      if (!target.video && !["none", "audio"].includes(row.quality)) return { error: `${target.name} không ghi video.` };
+      if (isVideo(row.quality) && !target.maxVideo) return { error: `${target.name} không ghi kênh có hình.` };
       change("plan", key, "transfer", { from: row.owner, to: data.to, home: true });
       reload();
       return {};
@@ -652,7 +665,7 @@ async function runManager() {
   if (node.role === "primary") {
     // The primary takes recordings too, so it has a row like every machine.
     if (!ownRow())
-      db.transaction(() => db.run("INSERT INTO nodes (id, name, role, max_jobs, video, rev) VALUES (?, ?, 'primary', 4, 1, ?)",
+      db.transaction(() => db.run("INSERT INTO nodes (id, name, role, max_jobs, max_video, rev) VALUES (?, ?, 'primary', 4, 2, ?)",
         node.id, node.name, bumpRev(db)));
     hub = new Hub({
       db, self: node,

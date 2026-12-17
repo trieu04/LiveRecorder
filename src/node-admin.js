@@ -6,7 +6,7 @@ import { change, stateDb } from "./shared-state.js";
 import { hashToken } from "./sync/server.js";
 
 // pnpm node:invite <name> | node:join <url> <token> [--name <name>] |
-// node:list | node:set <name|id> max_jobs=6 video=0 | node:revoke <name|id>
+// node:list | node:set <name|id> max_jobs=12 max_video=4 | node:revoke <name|id>
 const [command, ...args] = process.argv.slice(2);
 const fail = (message) => {
   console.error(message);
@@ -43,10 +43,10 @@ if (command === "invite") {
   db.transaction(() => {
     // The primary is a machine that takes recordings too.
     if (!db.get("SELECT 1 FROM nodes WHERE id = ?", node.id))
-      db.run("INSERT INTO nodes (id, name, role, max_jobs, video, rev) VALUES (?, ?, 'primary', 4, 1, ?)",
+      db.run("INSERT INTO nodes (id, name, role, max_jobs, max_video, rev) VALUES (?, ?, 'primary', 4, 2, ?)",
         node.id, node.name, bumpRev(db));
     // rev 0: an invitation is not shared until the machine says hello.
-    db.run("INSERT INTO nodes (id, name, role, token_hash, max_jobs, video, rev) VALUES (?, ?, 'secondary', ?, 4, 1, 0)",
+    db.run("INSERT INTO nodes (id, name, role, token_hash, max_jobs, max_video, rev) VALUES (?, ?, 'secondary', ?, 4, 2, 0)",
       "pending-" + randomUUID(), name, hashToken(token));
   });
   console.log(`Đã tạo lời mời cho "${name}". Token chỉ hiện một lần.
@@ -56,7 +56,7 @@ Trên máy "${name}":
   2. Dừng bộ ghi, rồi chạy:       pnpm node:join http://127.0.0.1:${port} ${token}
   3. Chạy lại bộ ghi:             pnpm run recorder
 
-Sửa số phiên tối đa và quyền ghi video trên web máy chính, hoặc: pnpm node:set "${name}" max_jobs=4 video=1`);
+Sửa số kênh dữ liệu và số kênh có hình tối đa trên web máy chính, hoặc: pnpm node:set "${name}" max_jobs=4 max_video=2`);
 } else if (command === "join") {
   const name = option("name");
   const [url, token] = args;
@@ -85,7 +85,7 @@ Chạy lại bộ ghi (pnpm run recorder) để bắt đầu đồng bộ. Các 
   for (const n of nodes(db))
     console.log([
       n.id.startsWith("pending-") ? "(chờ)" : n.role === "primary" ? "chính" : "phụ",
-      n.name, n.id, "max_jobs=" + n.max_jobs, "video=" + n.video,
+      n.name, n.id, "max_jobs=" + n.max_jobs, "max_video=" + n.max_video,
       n.revoked_at ? "đã thu hồi" : n.last_seen ? "lần cuối " + new Date(n.last_seen).toLocaleString("vi") : "",
     ].join("  "));
 } else if (command === "set") {
@@ -97,9 +97,9 @@ Chạy lại bộ ghi (pnpm run recorder) để bắt đầu đồng bộ. Các 
   for (const pair of pairs) {
     const [key, value] = pair.split("=");
     if (key === "max_jobs") payload.max_jobs = Number(value);
-    else if (key === "video") payload.video = value === "1" || value === "true";
+    else if (key === "max_video") payload.max_video = Number(value);
     else if (key === "name") payload.name = value;
-    else fail("Chỉ sửa được max_jobs, video và name.");
+    else fail("Chỉ sửa được max_jobs, max_video và name.");
   }
   change("node", target.id, "set", payload, { db });
   console.log("Đã lưu.");

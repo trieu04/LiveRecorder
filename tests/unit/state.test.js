@@ -134,3 +134,40 @@ test("máy phụ nhập tệp cũ thì đưa vào hàng chờ", () => {
   enqueue(db, { op_id: "1", entity: "channel", key: "y", op: "set", payload: {} });
   assert.equal(outbox(db).length, 2);
 });
+
+test("giới hạn kênh có hình riêng, chuyển từ cờ video cũ", async () => {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "state-"));
+  try {
+    // A database created before max_video: video=0 means no video slots,
+    // video=1 keeps as many as the data-only limit.
+    const file = join(dir, "state.sqlite");
+    const old = new DatabaseSync(file);
+    old.exec(readFileSync(new URL("../../src/db/migrations/state/001-init.sql", import.meta.url), "utf8"));
+    old.exec("PRAGMA user_version = 1");
+    old.exec("INSERT INTO nodes (id, name, role, max_jobs, video, rev) VALUES ('a', 'A', 'primary', 6, 1, 1), ('b', 'B', 'secondary', 3, 0, 2)");
+    old.close();
+    const db = openState(file);
+    const rows = Object.fromEntries(db.all("SELECT id, max_jobs, max_video FROM nodes").map((n) => [n.id, n]));
+    assert.equal(rows.a.max_video, 6);
+    assert.equal(rows.b.max_video, 0);
+    applyOp(db, { entity: "node", key: "a", op: "set", payload: { max_jobs: 12, max_video: 4 } }, at({ self: "a", from: "a" }));
+    assert.deepEqual({ ...db.get("SELECT max_jobs, max_video FROM nodes WHERE id = 'a'") }, { max_jobs: 12, max_video: 4 });
+    assert.throws(() => applyOp(db, { entity: "node", key: "a", op: "set", payload: { max_video: 101 } }, at({ self: "a", from: "a" })));
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("máy chọn theo giới hạn riêng của kênh dữ liệu và kênh có hình", async () => {
+  const { fits } = await import("../../src/sync/server.js");
+  const n = { jobs: 12, maxJobs: 12, videoJobs: 3, maxVideo: 4 };
+  assert.equal(fits(n, "none"), false);
+  assert.equal(fits(n, "sd"), true);
+  assert.equal(fits({ ...n, videoJobs: 4 }, "best"), false);
+  assert.equal(fits({ ...n, jobs: 0 }, "audio"), true);
+});

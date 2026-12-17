@@ -76,11 +76,11 @@ try {
   assert.equal(await page.locator(".nodeTable tbody tr").count(), 2);
   const macRow = page.locator(`tr[data-node="${macId}"]`);
   await macRow.locator("[data-max-jobs]").fill("7");
-  await macRow.locator("[data-video]").uncheck();
+  await macRow.locator("[data-max-video]").fill("0");
   await macRow.locator("[data-save-node]").click();
   await until(async () => {
     const n = (await mac.get("/sessions")).nodes.find((x) => x.id === macId);
-    return n?.maxJobs === 7 && n.video === false;
+    return n?.maxJobs === 7 && n.maxVideo === 0;
   }, { message: "node settings not synced" });
   if (shots) await page.screenshot({ path: join(shots, "sync-settings.png"), fullPage: true });
 

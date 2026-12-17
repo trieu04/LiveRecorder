@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  applyOp, bumpRev, changesSince, currentRev, nodes as listNodes, plans as listPlans,
+  applyOp, bumpRev, changesSince, currentRev, isVideo, nodes as listNodes, plans as listPlans,
 } from "../db/state.js";
 import { deleteRecording } from "../db/events.js";
 import { compressFile } from "../interactions.js";
@@ -27,7 +27,10 @@ export const sessionFiles = {
 };
 export const archiveDir = (nodeId, folder) => dataPath("archive", nodeId, ...(folder ? [folder] : []));
 export const blobPath = (sha) => dataPath("blobs", sha);
-const videoQuality = (quality) => !["none", "audio"].includes(quality);
+// Room for one more recording of this quality: data-only and video
+// recordings have separate limits.
+export const fits = (n, quality) =>
+  isVideo(quality) ? n.videoJobs < n.maxVideo : n.jobs < n.maxJobs;
 
 // What the primary knows about every machine: load, LIVE answers, commands.
 // Nothing here is stored; a restart rebuilds it from the next status reports.
@@ -66,8 +69,9 @@ export class Hub {
       const report = this.report(n.id);
       const online = this.online(n.id);
       return {
-        id: n.id, name: n.name, role: n.role, maxJobs: n.max_jobs, video: !!n.video, online,
-        jobs: online ? report?.jobs?.length ?? 0 : 0,
+        id: n.id, name: n.name, role: n.role, maxJobs: n.max_jobs, maxVideo: n.max_video, online,
+        jobs: online ? (report?.jobs ?? []).filter((j) => !isVideo(j.quality)).length : 0,
+        videoJobs: online ? (report?.jobs ?? []).filter((j) => isVideo(j.quality)).length : 0,
         recording: online ? (report?.jobs ?? []).map((j) => j.name) : [],
         plans: owned.get(n.id) ?? 0,
         lastSeen: report?.at ?? n.last_seen ?? null,
@@ -84,11 +88,14 @@ export class Hub {
   // Machines that can take a recording now. by = "plans" when creating a plan,
   // "jobs" for an immediate recording. Ties: more free slots, then the primary.
   choose({ quality } = {}, { by = "jobs", exclude = [] } = {}) {
-    const candidates = this.load().filter((n) => n.online && !exclude.includes(n.id) &&
-      n.maxJobs > 0 && n.jobs < n.maxJobs && (n.video || !videoQuality(quality)));
+    const video = isVideo(quality);
+    const cap = (n) => (video ? n.maxVideo : n.maxJobs);
+    const used = (n) => (by === "plans" ? n.plans : video ? n.videoJobs : n.jobs);
+    const free = (n) => cap(n) - (video ? n.videoJobs : n.jobs);
+    const candidates = this.load().filter((n) => n.online && !exclude.includes(n.id) && fits(n, quality));
     candidates.sort((a, b) =>
-      a[by] / a.maxJobs - b[by] / b.maxJobs ||
-      (b.maxJobs - b.jobs) - (a.maxJobs - a.jobs) ||
+      used(a) / cap(a) - used(b) / cap(b) ||
+      free(b) - free(a) ||
       (b.role === "primary") - (a.role === "primary"));
     return candidates[0]?.id ?? null;
   }
@@ -183,8 +190,7 @@ export class Hub {
       if (plan.home === plan.owner || !owner?.online) continue;
       const home = load.get(plan.home);
       // A plan being recorded goes home after that recording ends.
-      if (home?.online && home.jobs < home.maxJobs && !owner.recording.includes(plan.name) &&
-          (home.video || !videoQuality(plan.quality)))
+      if (home?.online && fits(home, plan.quality) && !owner.recording.includes(plan.name))
         this.transfer(plan.name, plan.owner, plan.home, "home");
     }
   }
@@ -244,9 +250,9 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
             const existing = db.get("SELECT * FROM nodes WHERE id = ?", id);
             if (existing?.role === "primary") throw Object.assign(Error("Mã máy trùng máy chính."), { status: 409 });
             db.run("DELETE FROM nodes WHERE id = ?", peer.id);
-            db.run(`INSERT INTO nodes (id, name, role, token_hash, max_jobs, video, rev) VALUES (?, ?, 'secondary', ?, ?, ?, ?)
+            db.run(`INSERT INTO nodes (id, name, role, token_hash, max_jobs, max_video, rev) VALUES (?, ?, 'secondary', ?, ?, ?, ?)
               ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, revoked_at = NULL, name = excluded.name, rev = excluded.rev`,
-            id, peer.name, peer.token_hash, peer.max_jobs, peer.video, bumpRev(db));
+            id, peer.name, peer.token_hash, peer.max_jobs, peer.max_video, bumpRev(db));
           });
           systemEvent("nodeJoined", { node: id, name: peer.name });
         }

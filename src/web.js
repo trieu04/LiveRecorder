@@ -520,7 +520,7 @@ const server = createServer(async (req, res) => {
         const id = url.searchParams.get("id");
         const payload = {};
         if (url.searchParams.has("maxJobs")) payload.max_jobs = Number(url.searchParams.get("maxJobs"));
-        if (url.searchParams.has("video")) payload.video = url.searchParams.get("video") === "true";
+        if (url.searchParams.has("maxVideo")) payload.max_video = Number(url.searchParams.get("maxVideo"));
         if (url.searchParams.has("name")) payload.name = url.searchParams.get("name");
         try {
           change("node", id, "set", payload);

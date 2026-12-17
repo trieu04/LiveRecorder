@@ -1164,7 +1164,8 @@ const labels = {
 // Several machines share the work once a primary has secondaries.
 const multiNode = () => (state.nodes?.length ?? 0) > 1;
 const nodeById = (id) => state.nodes?.find((n) => n.id === id);
-const nodeLoad = (n) => `${n.jobs}/${n.maxJobs ?? "∞"}`;
+// Data-only and video recordings have separate limits.
+const nodeLoad = (n) => `${n.jobs}/${n.maxJobs ?? "∞"} dữ liệu · ${n.videoJobs ?? 0}/${n.maxVideo ?? "∞"} hình`;
 const storageSize = (s) => s.totalSize ?? s.size;
 const bytes = (n) =>
   n >= 1073741824
@@ -3126,14 +3127,14 @@ function renderNodes() {
   // Keep inputs the user is typing into.
   if (nodeEdits.size) return;
   const editable = state.node?.role === "primary";
-  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Đang ghi</th><th>Lịch</th><th>Tối đa</th><th>Video</th><th></th></tr></thead><tbody>
+  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Đang ghi</th><th>Lịch</th><th>Kênh dữ liệu</th><th>Kênh hình</th><th></th></tr></thead><tbody>
     ${nodes.map((n) => `<tr data-node="${n.id}">
       <td>${icon(n.online ? "circle-check" : "circle-off")} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === state.node?.id ? ' <small class="inline">(máy này)</small>' : ""}
         ${n.online ? "" : `<small>Ngoại tuyến${n.lastSeen ? " từ " + localTime(n.lastSeen) : ""}</small>`}
         ${n.checkBlocked ? "<small>Tạm không giao kiểm tra LIVE (lỗi liên tiếp)</small>" : ""}</td>
       <td>${nodeLoad(n)}</td><td>${n.plans ?? 0}</td>
-      <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số phiên tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
-      <td>${editable ? `<input type="checkbox" data-video ${n.video ? "checked" : ""} aria-label="${attr(n.name)} ghi video">` : n.video ? "Có" : "Không"}</td>
+      <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số kênh dữ liệu tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
+      <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxVideo ?? 0}" data-max-video aria-label="Số kênh có hình tối đa của ${attr(n.name)}">` : n.maxVideo ?? "∞"}</td>
       <td>${editable ? `<button type="button" data-save-node>Lưu</button>` : ""}</td></tr>`).join("")}
   </tbody></table>`;
   icons();
@@ -3151,7 +3152,7 @@ $("nodeList").onclick = async (event) => {
     await api("/nodes?" + new URLSearchParams({
       id: row.dataset.node,
       maxJobs: row.querySelector("[data-max-jobs]").value,
-      video: row.querySelector("[data-video]").checked,
+      maxVideo: row.querySelector("[data-max-video]").value,
     }), true);
     nodeEdits.delete(row.dataset.node);
     $("syncState").textContent = "Đã lưu.";
@@ -3357,7 +3358,7 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
   $("nodeField").hidden = !multiNode() || !!plan;
   if (!$("nodeField").hidden)
     $("recordNode").innerHTML = `<option value="auto">Tự chọn theo tải</option>` + state.nodes.map((n) =>
-      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.video ? "" : " · không ghi video"}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
+      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.maxVideo === 0 ? " · không ghi hình" : ""}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
   let selectedUser = initialChannel?.toLowerCase();
   fillConfig(plan || channelConfig(selectedUser));
   if (plan) {

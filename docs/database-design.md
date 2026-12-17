@@ -41,7 +41,7 @@ Hệ thống có vài máy và một người dùng. Thiết kế ưu tiên ít 
 | D15 | Không dùng ORM. SQL viết tay qua lớp bọc mỏng `src/db/sqlite.js` | Đổi sang `better-sqlite3` được mà không sửa nơi gọi |
 | D16 | Đồng bộ dùng cột `rev` trên từng bảng, không có bảng nhật ký thay đổi | Kéo thay đổi bằng `WHERE rev > ?`. Không cần thu gọn nhật ký, không cần ảnh chụp riêng |
 | D17 | Máy chính phân việc. Lượt kiểm tra kênh đã lưu được chia đều cho các máy trực tuyến. Lịch ghi được gán cho máy còn nhiều chỗ nhất | Tổng số yêu cầu tới TikTok không tăng nhưng trải ra nhiều IP |
-| D18 | Mỗi máy có sức chứa `max_jobs` (số phiên ghi cùng lúc) và cờ `video`. Đây là giới hạn cứng | Máy yếu không bị quá tải. Người dùng chỉnh trên web máy chính |
+| D18 | Mỗi máy có hai sức chứa: `max_jobs` (số kênh chỉ dữ liệu ghi cùng lúc) và `max_video` (số kênh có hình). Đây là giới hạn cứng | Máy yếu không bị quá tải. Người dùng chỉnh trên web máy chính |
 | D19 | Lịch có máy nhà (`home`) và máy đang giữ (`owner`). Máy giữ đầy thì chuyển lịch cho máy khác. Máy giữ ngoại tuyến 5 phút thì máy chính chuyển lịch đi. Máy nhà trực tuyến lại thì lịch về nhà | Mac tắt hoặc ngủ không làm lỡ LIVE. Lịch không dồn hết về `osv` sau mỗi đêm |
 | D20 | Chấp nhận hai máy ghi trùng một LIVE trong lúc mất kết nối | Lọc trùng theo `message_id` đã xử lý được. Đơn giản hơn khóa phân tán |
 
@@ -85,7 +85,7 @@ Thư mục dữ liệu lấy từ biến `LIVE_RECORDER_HOME`, mặc định là
 | Lịch ghi (phần cấu hình) | `plans.json` | `state.plans` | Dùng chung, có máy giữ lịch |
 | Lịch ghi (phần chạy) | `plans.json` | `state.plan_runtime` | Riêng máy giữ lịch. Máy nhận lịch chuyển tới dùng ổ lưu của chính nó |
 | Tên, avatar kênh | `.recorder/accounts/` | `state.accounts` + tệp ảnh theo mã băm | Dùng chung |
-| Sức chứa từng máy | — | `state.nodes` (`max_jobs`, `video`) | Dùng chung, sửa trên web máy chính |
+| Sức chứa từng máy | — | `state.nodes` (`max_jobs`, `max_video`) | Dùng chung, sửa trên web máy chính |
 | Số phiên đang ghi, kết quả kiểm tra LIVE | Bộ nhớ manager | Bộ nhớ máy chính, gửi lên qua `/sync/status` | Không lưu DB |
 | Cấu hình mặc định | `recording-settings.json` → `defaults` | `state.local_settings` | Riêng |
 | Lịch kiểm tra LIVE | `checks.json` | `state.local_settings` | Riêng |
@@ -116,8 +116,8 @@ CREATE TABLE nodes (
   name        TEXT NOT NULL,
   role        TEXT NOT NULL CHECK (role IN ('primary', 'secondary')),
   token_hash  TEXT,                       -- chỉ trên máy chính, SHA-256 của token ngẫu nhiên 32 byte
-  max_jobs    INTEGER NOT NULL DEFAULT 4, -- số phiên ghi cùng lúc tối đa, 0 = không nhận việc ghi
-  video       INTEGER NOT NULL DEFAULT 1, -- 0: chỉ nhận lịch none hoặc audio
+  max_jobs    INTEGER NOT NULL DEFAULT 4, -- số kênh chỉ dữ liệu (none, audio) ghi cùng lúc tối đa
+  max_video   INTEGER NOT NULL DEFAULT 2, -- số kênh có hình ghi cùng lúc tối đa, 0 = không ghi hình
   last_seen   INTEGER,
   revoked_at  INTEGER,
   rev         INTEGER NOT NULL
@@ -426,8 +426,8 @@ Mọi việc gọi TikTok gồm hai loại: kiểm tra LIVE (vài yêu cầu HTT
 ### Tải và sức chứa
 
 - Mỗi máy gửi danh sách phiên đang ghi qua `/sync/status` mỗi 15 giây. Máy chính giữ trong bộ nhớ, không lưu DB.
-- Tải của máy là `số phiên đang ghi / max_jobs`. Web máy chính hiện tải từng máy, ví dụ `osv 6/16`, `Mac 5/15`, cùng nút sửa `max_jobs` và `video`.
-- Máy nhận được việc ghi khi thỏa ba điều kiện: đang trực tuyến (có `/sync/status` trong 45 giây), số phiên đang ghi nhỏ hơn `max_jobs`, và có `video = 1` nếu lịch ghi video.
+- Tải của máy là `số phiên đang ghi / max_jobs`. Web máy chính hiện tải từng máy, ví dụ `osv 6/16`, `Mac 5/15`, cùng ô sửa `max_jobs` và `max_video`.
+- Máy nhận được việc ghi khi thỏa hai điều kiện: đang trực tuyến (có `/sync/status` trong 45 giây), và còn chỗ cho loại kênh đó: số kênh chỉ dữ liệu (`none`, `audio`) đang ghi nhỏ hơn `max_jobs`, hoặc số kênh có hình đang ghi nhỏ hơn `max_video`. Hai giới hạn đếm riêng (migration `002-max-video.sql` thay cờ `video` cũ: `video = 0` thành `max_video = 0`, `video = 1` thành `max_video = max_jobs`).
 - `max_jobs` là giới hạn cứng. Recorder từ chối bắt đầu phiên thứ `max_jobs + 1`, kể cả khi người dùng bấm "Ghi ngay" trên chính máy đó.
 
 ### Chọn máy
@@ -479,7 +479,7 @@ Web máy phụ hiện trạng thái đồng bộ: trực tuyến, số thao tác
 
 - SSH tunnel do máy phụ giữ: launchd trên Mac, systemd trên máy Linux. Dùng `ServerAliveInterval 30`, `ExitOnForwardFailure yes` và tự khởi động lại.
 - Trên máy Linux, recorder và web chạy bằng systemd.
-- Thêm máy mới: `pnpm node:invite <tên>` trên máy chính, chép `node.json` sang máy mới, đặt `max_jobs` và `video` trên web máy chính.
+- Thêm máy mới: `pnpm node:invite <tên>` trên máy chính, chép `node.json` sang máy mới, đặt `max_jobs` và `max_video` trên web máy chính.
 - Sao lưu: máy chính chạy `VACUUM INTO` cho `state.sqlite` mỗi ngày, giữ 7 bản trong `.recorder/backups/`. `events.sqlite` không cần sao lưu vì dựng lại được từ `archive/`.
 - `pnpm db:rebuild`: xóa và dựng lại `events.sqlite` từ JSONL (máy phụ) hoặc từ `archive/` (máy chính).
 - Nếu `osv` hỏng hẳn, chuyển một máy phụ thành máy chính bằng tay: sửa `node.json`, đặt `meta.rev` bằng `synced_rev`, mời lại các máy còn lại. Ba máy không cần lệnh riêng cho việc này.
@@ -495,7 +495,7 @@ Web máy phụ hiện trạng thái đồng bộ: trực tuyến, số thao tác
 
 - Ghi video chỉ chép luồng (`-c copy`), tốn ít CPU. Phần trích ảnh theo chu kỳ (`select` trong `src/media.js`) phải giải mã mọi khung hình nên tốn CPU nhiều nhất.
 - Mỗi phiên là một tiến trình Node riêng (khoảng 50–80 MB) cộng ffmpeg nếu ghi video hoặc âm thanh. `max_jobs` đặt theo RAM và CPU đo được, không theo con số ví dụ.
-- `osv` (1 OCPU, 5,9 GB RAM): chạy thêm máy chủ đồng bộ, nạp sự kiện của mọi máy và web. Trước khi nâng `max_jobs`, đo tải khi ghi đồng thời. Ghi video có trích ảnh tốn CPU nhất. Video cũng làm đầy ổ nhanh: dữ liệu khảo sát cho khoảng 0,3 GB mỗi giờ mỗi luồng, nên 90 GB chỉ chứa khoảng 300 giờ-luồng video. Nên đặt `video = 0` cho `osv` hoặc dọn video định kỳ.
+- `osv` (1 OCPU, 5,9 GB RAM): chạy thêm máy chủ đồng bộ, nạp sự kiện của mọi máy và web. Trước khi nâng `max_jobs`, đo tải khi ghi đồng thời. Ghi video có trích ảnh tốn CPU nhất. Video cũng làm đầy ổ nhanh: dữ liệu khảo sát cho khoảng 0,3 GB mỗi giờ mỗi luồng, nên 90 GB chỉ chứa khoảng 300 giờ-luồng video. Nên giữ `max_video` của `osv` thấp hoặc dọn video định kỳ.
 - Mac mini: máy duy nhất ghi video lâu dài trên ổ KIOXIA480. Không chạy 24/7 nên lịch được chuyển đi khi Mac tắt (D19).
 - Máy 1/8 OCPU khi có: `video = 0`, không bật web.
 - Thống kê kênh hiện dùng 326 MB RAM sau 2 kênh. Chuyển sang SQL là điều kiện để chạy web trên máy chủ.
@@ -522,7 +522,7 @@ Video của máy phụ không đưa lên máy chính. Video do chính `osv` ghi 
 | 4 ✅ | `state.sqlite` và `shared-state.js`, chuyển các tệp JSON và ghim kênh vào, vẫn xuất tệp cũ. Lịch cũ có `home` và `owner` là máy hiện tại. `system-events.jsonl` do manager ghi, `record.js` gửi qua IPC | Chế độ `standalone` chạy như trước |
 | 5 ✅ | Máy chủ đồng bộ, `node.json`, `node:invite`, `/sync/poll`, `outbox` | Hai bản trên cùng máy đồng bộ đúng, kể cả khi ngắt giữa chừng |
 | 6 ✅ | Gửi sự kiện, tệp và lệnh xóa lên máy chính, `archive/`, thư viện và thống kê toàn hệ thống trên máy chính | Phiên của máy phụ xuất hiện trên `osv`. Xóa trên máy phụ thì mất trên `osv` |
-| 7 ✅ | Chia việc: `max_jobs`, `video`, chọn máy khi tạo lịch và ghi ngay, lệnh tức thời, chia vòng kiểm tra, hiện tải trên web | Hai bản trên cùng máy nhận lịch theo tải. Bản đầy chỗ chuyển được lịch cho bản kia |
+| 7 ✅ | Chia việc: `max_jobs`, `max_video`, chọn máy khi tạo lịch và ghi ngay, lệnh tức thời, chia vòng kiểm tra, hiện tải trên web | Hai bản trên cùng máy nhận lịch theo tải. Bản đầy chỗ chuyển được lịch cho bản kia |
 | 8 ✅ | Chuyển lịch khi máy ngoại tuyến và trả về máy nhà | Tắt một bản 5 phút thì lịch sang bản kia. Bật lại thì lịch về. Thử hai máy cùng tạo lịch một kênh khi mất kết nối |
 | 9 | Chạy trên Linux, systemd, SSH tunnel tự khởi động lại, sao lưu tự động | Triển khai thật với `osv` và Mac mini |
 
@@ -563,7 +563,7 @@ Chỗ khác so với thiết kế ban đầu:
 
 ## Việc cần kiểm tra
 
-- Tải của `osv` khi ghi đồng thời nhiều luồng (`none`, `audio`, video không trích ảnh), để đặt `max_jobs` và `video`.
+- Tải của `osv` khi ghi đồng thời nhiều luồng (`none`, `audio`, video không trích ảnh), để đặt `max_jobs` và `max_video`.
 - IP Oracle của `osv` có bị TikTok giới hạn chặt hơn IP gia đình hay không. Nếu có, giảm phần kiểm tra giao cho `osv`.
 - Máy 1/8 OCPU khi có: RAM, dung lượng trống, hệ thống tệp, kiến trúc CPU, Node, ffmpeg, yt-dlp.
 

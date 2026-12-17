@@ -51,7 +51,7 @@ Một máy chính (ví dụ `osv`) và các máy phụ cùng nhận việc ghi v
 1. Trên máy chính, dừng bộ ghi rồi chạy `pnpm node:invite "Mac mini" --self osv`. Máy đang chạy một mình sẽ thành máy chính. Lệnh in token cho máy phụ, token chỉ hiện một lần.
 2. Trên máy phụ, mở SSH tunnel tới cổng đồng bộ: `ssh -N -L 7451:127.0.0.1:7451 osv`. Bản tự khởi động lại: `deploy/launchd/` cho Mac, `deploy/systemd/liverecorder-tunnel.service` cho Linux.
 3. Trên máy phụ, dừng bộ ghi rồi chạy `pnpm node:join http://127.0.0.1:7451 <token>`. Kênh, nhãn, ghi chú, lịch và mọi phiên đã ghi của máy phụ sẽ được gửi lên máy chính.
-4. Chạy lại bộ ghi trên cả hai máy. Trang Cài đặt có bảng "Máy ghi": số phiên đang ghi trên số phiên tối đa, số lịch, và nút sửa số phiên tối đa và quyền ghi video (chỉ sửa trên máy chính, hoặc `pnpm node:set "Mac mini" max_jobs=5 video=1`).
+4. Chạy lại bộ ghi trên cả hai máy. Trang Cài đặt có bảng "Máy ghi": số kênh đang ghi trên số tối đa, tách riêng kênh chỉ dữ liệu (`none`, `audio`) và kênh có hình, số lịch, và ô sửa hai giới hạn này (chỉ sửa trên máy chính, hoặc `pnpm node:set "Mac mini" max_jobs=12 max_video=4`; `max_video=0` là không ghi hình).
 
 Khi chạy nhiều máy:
 

@@ -5035,6 +5035,246 @@ body.reviewing #sessionRail {
 .statsLives tbody tr:hover {
   background: #f8f8fc;
 }
+/* Comment search and viewer history */
+.personLink {
+  display: block;
+  min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personLink:hover bdi {
+  text-decoration: underline;
+}
+.statsSearch {
+  margin-bottom: 12px;
+}
+.statsSearch h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.statsSearch h2 svg {
+  color: var(--p);
+}
+#commentForm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#commentForm input[type="search"] {
+  flex: 1;
+  margin: 0;
+  padding: 0 12px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+#commentForm input[type="search"]:focus {
+  outline: 0;
+  border-color: var(--p);
+}
+.commentScope {
+  margin: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 6px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.commentScope input {
+  width: auto;
+  accent-color: var(--p);
+}
+#commentResults > p,
+.viewerNote {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 10px 0 0;
+}
+.viewerNote {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.commentList {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.commentList li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid #f0f1f6;
+}
+.commentList .avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+  flex: none;
+}
+.commentText {
+  flex: 1;
+  min-width: 0;
+}
+.commentHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+.commentHead small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.commentText p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.commentList .openFound {
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  border-radius: 9px;
+}
+#viewer {
+  width: min(720px, 95vw);
+  max-height: 90dvh;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 20px 70px #0d103837;
+}
+#viewerTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 19px;
+}
+#viewerTitle svg {
+  color: var(--p);
+}
+.viewerHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+.viewerHead .avatar {
+  width: 48px;
+  height: 48px;
+  font-size: 15px;
+  flex: none;
+}
+.viewerHead strong {
+  display: block;
+  margin: 0;
+  font-size: 16px;
+}
+.viewerHead small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.viewerHead small a {
+  display: inline;
+  margin: 0;
+  color: inherit;
+}
+.viewerTiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.viewerTiles div {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f6f5ff;
+}
+.viewerTiles small,
+.viewerTiles span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.viewerTiles strong {
+  margin: 2px 0;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+#viewer h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+}
+#viewer h3 small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.viewerTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.viewerTable th,
+.viewerTable td {
+  padding: 6px 8px;
+  border-top: 1px solid #f0f1f6;
+  text-align: right;
+  white-space: nowrap;
+}
+.viewerTable thead th {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.viewerTable th:first-child,
+.viewerTable .text {
+  text-align: left;
+}
+.viewerTable tbody th {
+  font-weight: 500;
+}
+.viewerTable button,
+.viewerComments button {
+  display: inline;
+  min-height: 0;
+  color: var(--p);
+  text-align: left;
+}
+.viewerTable button:hover,
+.viewerComments button:hover {
+  text-decoration: underline;
+}
+.viewerComments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.viewerComments li {
+  padding: 6px 0;
+  border-top: 1px solid #f0f1f6;
+}
+.viewerComments small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.viewerComments button {
+  color: inherit;
+  font-weight: 400;
+}
 @media (max-width: 1150px) {
   .statsTiles {
     grid-template-columns: repeat(3, 1fr);
@@ -5064,6 +5304,9 @@ body.reviewing #sessionRail {
   }
   .statsLists {
     grid-template-columns: 1fr;
+  }
+  .viewerTiles {
+    grid-template-columns: repeat(2, 1fr);
   }
   #statsChannel {
     min-width: 0;

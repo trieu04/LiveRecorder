@@ -12,12 +12,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { home } from "./paths.js";
 
-const base = fileURLToPath(new URL("../", import.meta.url));
-const config = join(base, "storage.local.json");
-export const local = join(base, "recordings");
+const config = join(home, "storage.local.json");
+export const local = join(home, "recordings");
 const volumes = "/Volumes";
 const defaultFolder = "ProgramData/LiveRecorder";
 // The first folder is active. Older folders stay visible in the library.
@@ -67,6 +66,9 @@ function destination(disk, folder, create = false) {
   }
   return root;
 }
+export function currentDisk() {
+  return settings().disk ?? "";
+}
 export function recordingRoot(disk = settings().disk, folder) {
   const root = destination(disk, folder ?? folders(settings(), disk)[0], true);
   if (!disk) mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -110,7 +112,7 @@ export function storage() {
     const path = name ? join(volumes, name, folder, "recordings") : local;
     try {
       if (name && !mounted(name)) throw Error();
-      const target = name ? join(volumes, name) : base;
+      const target = name ? join(volumes, name) : home;
       accessSync(target, constants.W_OK);
       const { bavail, bsize } = statfsSync(target);
       return { name, folder, path, free: bavail * bsize, online: true };

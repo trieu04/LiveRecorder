@@ -135,6 +135,13 @@ export function archiveMessage(row, data) {
     },
   );
 }
+// Same identity order as the review room: TikTok ID, then Sec UID, then handle.
+export function personKey(row) {
+  if (row.userId) return "id:" + row.userId;
+  if (row.profile?.secUid) return "sec:" + row.profile.secUid;
+  if (row.username) return "name:" + String(row.username).toLowerCase();
+}
+
 export function addParticipant(map, e) {
   const key = e.userId
     ? "id:" + e.userId

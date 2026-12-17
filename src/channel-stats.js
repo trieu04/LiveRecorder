@@ -1,9 +1,9 @@
-import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { createInterface } from "node:readline";
-import { join } from "node:path";
 import { giftEvents } from "../public/gifts.js";
-import { statsAverage, types } from "./analysis.js";
+import { types } from "./analysis.js";
+import { fillNames, ingest, recordingData } from "./db/events.js";
+import { personKey } from "./participants.js";
+
+export { personKey };
 
 const hour = 3600000;
 const day = 24 * hour;
@@ -11,18 +11,12 @@ const day = 24 * hour;
 const zoneOffset = 7 * hour;
 const top = 10;
 
-// Same identity order as the review room: TikTok ID, then Sec UID, then handle.
-export function personKey(row) {
-  if (row.userId) return "id:" + row.userId;
-  if (row.profile?.secUid) return "sec:" + row.profile.secUid;
-  if (row.username) return "name:" + String(row.username).toLowerCase();
-}
-
 function counter(value) {
   return Number.isFinite(value) ? value : null;
 }
 
-// Fold one events.jsonl into totals small enough to keep in memory per recording.
+// Fold one events.jsonl into totals. The web reads the same shape from SQL
+// (recordingData); this reader stays as the reference for checks and tests.
 export function reduceRecording(lines) {
   const data = {
     roomId: null,
@@ -91,28 +85,6 @@ export function reduceRecording(lines) {
       });
     }
   }
-  return data;
-}
-
-const recordings = new Map();
-async function readRecording(dir) {
-  const info = await stat(join(dir, "events.jsonl")).catch(() => null);
-  if (!info?.size) return null;
-  const csv = await stat(join(dir, "stats.csv")).catch(() => null);
-  const key = [info.mtimeMs, info.size, csv?.size].join("/");
-  const hit = recordings.get(dir);
-  if (hit?.key === key) return hit.data;
-  const data = (async () => {
-    const input = createReadStream(join(dir, "events.jsonl"));
-    const lines = [];
-    for await (const line of createInterface({ input, crlfDelay: Infinity })) lines.push(line);
-    const result = reduceRecording(lines);
-    const stats = await readFile(join(dir, "stats.csv"), "utf8").catch(() => "");
-    Object.assign(result, stats ? statsAverage(stats) : { averageViewers: null, viewerMs: 0 });
-    return result;
-  })();
-  recordings.set(dir, { key, data });
-  data.catch(() => recordings.delete(dir));
   return data;
 }
 
@@ -282,17 +254,23 @@ export function summarize(groups, { since = 0, active = new Set() } = {}) {
   };
 }
 
-// index: id -> { dir }. Recording IDs start with the account name and a dash.
-export async function channelStats(user, index, { days = 0, active = new Set() } = {}) {
+// index: id -> { dir, disk }. Recording IDs start with the account name and a dash.
+// Lines the recorder has not copied into events.sqlite yet are read first.
+export async function channelStats(user, index, { days = 0, active = new Set(), db, nodeId } = {}) {
   const prefix = user.toLowerCase() + "-";
   const ids = [...index.keys()].filter((id) => id.toLowerCase().startsWith(prefix) &&
     /^\d{4}-/.test(id.slice(prefix.length)));
-  const items = (
-    await Promise.all(ids.map(async (id) => {
-      const data = await readRecording(index.get(id).dir).catch(() => null);
-      return data && Number.isFinite(data.started) ? { id, data } : null;
-    }))
-  ).filter(Boolean);
+  const items = [];
+  for (const id of ids) {
+    const { dir, disk = "" } = index.get(id);
+    // A disk read error keeps what was stored before.
+    await ingest(db, { nodeId, dir, disk }).catch(() => null);
+    const rec = db.get("SELECT id FROM recordings WHERE node_id = ? AND folder = ?", nodeId, id);
+    const data = rec && recordingData(db, rec.id, { dedupe: true, names: false });
+    if (data && Number.isFinite(data.started)) items.push({ id, data });
+  }
   const since = days > 0 ? Date.now() - days * day : 0;
-  return { user: user.toLowerCase(), days, ...summarize(groupLives(items), { since, active }) };
+  const stats = summarize(groupLives(items), { since, active });
+  fillNames(db, [stats.topGifters, stats.topChatters, stats.topLoyal]);
+  return { user: user.toLowerCase(), days, ...stats };
 }

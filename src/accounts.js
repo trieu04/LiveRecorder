@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { saveImage } from "./image.js";
 import { avatarUrl } from "./participants.js";
+import { dataPath } from "./paths.js";
 
 const week = 7 * 24 * 60 * 60 * 1000;
 const retry = 15 * 60 * 1000;
-const root = fileURLToPath(new URL("../.recorder/accounts/", import.meta.url));
+const root = dataPath("accounts");
 const pending = new Map();
 
 function directory(user) {

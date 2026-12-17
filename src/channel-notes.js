@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { dataPath } from "./paths.js";
 
-const defaultFile = ".recorder/channel-notes.json";
+const defaultFile = dataPath("channel-notes.json");
 const maxTags = 12;
 const maxTagLength = 32;
 const maxNoteLength = 2000;

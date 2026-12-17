@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dataDir, dataPath } from "./paths.js";
 
-const settingsFile = ".recorder/checks.json";
+const settingsFile = dataPath("checks.json");
 export const defaults = { minutes: 5, gapSeconds: 60, jitterSeconds: 2 };
 
 export function checkSettings({ minutes, gapSeconds, jitterSeconds }) {
@@ -21,7 +22,7 @@ export function readChecks() {
 
 export function saveChecks(data) {
   const settings = checkSettings(data);
-  mkdirSync(".recorder", { recursive: true, mode: 0o700 });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const temp = settingsFile + "." + process.pid + ".tmp";
   writeFileSync(temp, JSON.stringify(settings), { mode: 0o600 });
   renameSync(temp, settingsFile);

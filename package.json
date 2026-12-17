@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node src/record.js",
     "recorder": "node src/manager.js",
+    "db:rebuild": "node src/db/rebuild.js",
     "test": "node --test",
     "web": "node src/web.js",
     "build:shazam": "sh native/build.sh"

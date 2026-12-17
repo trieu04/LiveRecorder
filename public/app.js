@@ -2510,7 +2510,12 @@ let statsUser = "",
   statsData = null,
   statsLoadedAt = 0,
   statsRequest = 0,
-  statsMetric = "coins";
+  statsMetric = "coins",
+  commentQuery = "",
+  commentAll = false,
+  commentRequest = 0,
+  commentTimer,
+  viewerRequest = 0;
 const statsDayOptions = [7, 30, 90, 0];
 const compact = new Intl.NumberFormat("vi-VN", { notation: "compact", maximumFractionDigits: 1 });
 const statsMetrics = {
@@ -2620,12 +2625,18 @@ function columnChart({ values, tips, labels, every = 1, reference, open }) {
     .join("");
   return `<div class="colChart"><div class="colPlot"><div class="colGrid" aria-hidden="true">${grid}</div>${line}<div class="colBars">${bars}</div></div><div class="colAxis" aria-hidden="true">${axis}</div></div>`;
 }
-function statsPerson(p, i, value, detail) {
+// Opens the viewer's history across every recorded channel.
+function personButton(p) {
   const label = p.nickname || p.username || "Ẩn danh";
-  const handle = p.username
-    ? `<a href="https://www.tiktok.com/@${encodeURIComponent(p.username)}" target="_blank" rel="noopener noreferrer">@${esc(p.username)}</a>` : "";
+  return p.key
+    ? `<button type="button" class="personLink" data-person="${attr(p.key)}"><bdi>${esc(label)}</bdi></button>`
+    : `<bdi>${esc(label)}</bdi>`;
+}
+const tiktokHandle = (username) => username
+  ? `<a href="https://www.tiktok.com/@${encodeURIComponent(username)}" target="_blank" rel="noopener noreferrer">@${esc(username)}</a>` : "";
+function statsPerson(p, i, value, detail) {
   return `<li><span class="rank">${i + 1}</span>${avatar({ ...p, profile: { avatarUrl: p.avatarUrl } }, colors[i % colors.length])}
-    <span class="who"><bdi>${esc(label)}</bdi><small>${handle}</small></span>
+    <span class="who">${personButton(p)}<small>${tiktokHandle(p.username)}</small></span>
     <span class="score"><strong>${value}</strong><small>${detail}</small></span></li>`;
 }
 function statsList(title, symbol, rows, empty) {
@@ -2714,6 +2725,15 @@ function renderStats() {
       ${statsList("Bình luận nhiều nhất", "message-circle", chatters, "Chưa có bình luận.")}
       ${statsList("Quay lại nhiều phiên", "repeat", loyal, t.lives > 1 ? "Chưa có ai xuất hiện ở từ 2 phiên." : "Cần ít nhất 2 phiên.")}
     </div>
+    <article class="statsSearch">
+      <h2>${icon("search")}Tìm bình luận</h2>
+      <form id="commentForm" role="search">
+        <input id="commentQuery" type="search" maxlength="200" autocomplete="off" value="${attr(commentQuery)}"
+          placeholder="Nhập từ khóa, gõ không dấu cũng được" aria-label="Từ khóa bình luận">
+        <label class="commentScope"><input id="commentAll" type="checkbox" ${commentAll ? "checked" : ""}>Mọi kênh</label>
+      </form>
+      <div id="commentResults"></div>
+    </article>
     <article class="statsLives">
       <h2>${icon("list")}Các phiên <em>${fmt(t.lives)}</em></h2>
       <div class="tableScroll"><table>
@@ -2723,6 +2743,7 @@ function renderStats() {
       </table></div>
     </article>`;
   icons();
+  if (commentQuery.trim()) searchComments();
 }
 function openStatsLive(index) {
   const live = statsData?.lives[index];
@@ -2760,6 +2781,10 @@ $("statsSessions").onclick = () => {
   showPage("recordings");
 };
 $("statsBody").onchange = (event) => {
+  if (event.target.id === "commentAll") {
+    commentAll = event.target.checked;
+    return searchComments();
+  }
   if (event.target.id !== "statsMetric") return;
   statsMetric = event.target.value;
   renderStats();
@@ -2769,7 +2794,125 @@ $("statsBody").onchange = (event) => {
 $("statsBody").onclick = (event) => {
   const index = event.target.closest("[data-live]")?.dataset.live;
   if (index != null) openStatsLive(Number(index));
+  personClick(event);
 };
+// COMMENT SEARCH AND VIEWER HISTORY (events.sqlite)
+function commentItem(r, i) {
+  const p = r.person ?? {};
+  return `<li>${avatar({ ...p, profile: { avatarUrl: p.avatarUrl } }, colors[i % colors.length])}
+    <div class="commentText">
+      <div class="commentHead">${personButton(p)}${commentAll ? `<small>@${esc(r.channel)}</small>` : ""}<small>${fullAt(r.at)}</small></div>
+      <p>${esc(r.text)}</p>
+    </div>
+    <button type="button" class="border openFound" data-folder="${attr(r.folder)}" data-text="${attr(r.text)}"
+      aria-label="Mở phiên tại bình luận này" title="Mở phiên tại bình luận này">${icon("play")}</button></li>`;
+}
+async function searchComments() {
+  clearTimeout(commentTimer);
+  const box = $("commentResults");
+  const q = commentQuery.trim();
+  const request = ++commentRequest;
+  if (!box) return;
+  if (!q) {
+    box.innerHTML = "";
+    return;
+  }
+  box.setAttribute("aria-busy", "true");
+  try {
+    const data = await api("/comments?q=" + encodeURIComponent(q) +
+      (commentAll ? "" : "&channel=" + encodeURIComponent(statsUser)));
+    if (request !== commentRequest || !$("commentResults")) return;
+    $("commentResults").innerHTML = data.results.length
+      ? `<ol class="commentList">${data.results.map(commentItem).join("")}</ol>` +
+        (data.more ? "<p>Hiện 50 bình luận mới nhất. Thêm từ khóa để thu hẹp.</p>" : "")
+      : `<p>Không có bình luận khớp${commentAll ? "" : " trên @" + esc(statsUser)}.</p>`;
+    icons();
+  } catch (error) {
+    if (request === commentRequest && $("commentResults"))
+      $("commentResults").innerHTML = `<p>${esc(error.message)}</p>`;
+  } finally {
+    if (request === commentRequest) $("commentResults")?.removeAttribute("aria-busy");
+  }
+}
+$("statsBody").addEventListener("input", (event) => {
+  if (event.target.id !== "commentQuery") return;
+  commentQuery = event.target.value;
+  clearTimeout(commentTimer);
+  commentTimer = setTimeout(searchComments, 300);
+});
+$("statsBody").addEventListener("submit", (event) => {
+  if (event.target.id !== "commentForm") return;
+  event.preventDefault();
+  searchComments();
+});
+// Opens a recording; with text, the event list is filtered to that comment.
+function openFound(folder, text) {
+  if ($("viewer").open) $("viewer").close();
+  const params = new URLSearchParams({ live: folder });
+  if (text) params.set("search", text.slice(0, 80));
+  window.history.pushState(null, "", "?" + params);
+  restoreRoute();
+}
+function personClick(event) {
+  const key = event.target.closest("[data-person]")?.dataset.person;
+  if (key) return openViewer(key);
+  const found = event.target.closest(".openFound");
+  if (found) return openFound(found.dataset.folder, found.dataset.text);
+  const channel = event.target.closest("[data-stats-channel]")?.dataset.statsChannel;
+  if (channel) {
+    $("viewer").close();
+    showStats(channel);
+  }
+}
+async function openViewer(key) {
+  const request = ++viewerRequest;
+  $("viewerBody").innerHTML = `<p class="viewerNote">${icon("loader-circle")}Đang tải…</p>`;
+  icons();
+  if (!$("viewer").open) $("viewer").showModal();
+  try {
+    const data = await api("/viewer?key=" + encodeURIComponent(key));
+    if (request === viewerRequest) renderViewer(data);
+  } catch (error) {
+    if (request === viewerRequest) $("viewerBody").innerHTML = `<p class="viewerNote">${esc(error.message)}</p>`;
+  }
+}
+function renderViewer(data) {
+  const p = data.person;
+  const t = data.totals;
+  const followers = p.profile?.followers;
+  const tiles = [
+    ["Phiên live", fmt(t.lives), fmt(t.channels) + " kênh"],
+    ["Bình luận", fmt(t.chat), fmt(t.events) + " tương tác"],
+    ["Tim", fmt(t.likes), "quan sát được"],
+    ["Xu quà", coinText(t.coins, t.unknown), fmt(t.units) + " món"],
+  ].map(([label, value, detail]) => `<div><small>${label}</small><strong>${value}</strong><span>${detail}</span></div>`).join("");
+  const channels = data.channels.map((c) => `<tr>
+      <th scope="row"><button type="button" data-stats-channel="${attr(c.channel)}">@${esc(c.channel)}</button></th>
+      <td>${fmt(c.lives)}</td><td>${fmt(c.chat)}</td><td>${fmt(c.likes)}</td><td>${coinText(c.coins, c.unknown)}</td>
+    </tr>`).join("");
+  const lives = data.lives.map((l) => `<tr>
+      <th scope="row"><button type="button" class="openFound" data-folder="${attr(l.folder)}">${fullAt(l.first)}</button></th>
+      <td class="text">@${esc(l.channel)}</td><td>${fmt(l.events)}</td><td>${fmt(l.chat)}</td><td>${coinText(l.coins, l.unknown)}</td>
+    </tr>`).join("");
+  const comments = data.comments.map((c) => `<li><small>${fullAt(c.at)} · @${esc(c.channel)}</small>
+      <button type="button" class="openFound" data-folder="${attr(c.folder)}" data-text="${attr(c.text)}"><bdi>${esc(c.text)}</bdi></button></li>`).join("");
+  $("viewerBody").innerHTML = `
+    <div class="viewerHead">${avatar({ ...p, profile: { avatarUrl: p.avatarUrl } }, colors[0])}
+      <div><strong><bdi>${esc(p.nickname || p.username || "Ẩn danh")}</bdi></strong>
+        <small>${tiktokHandle(p.username)}${followers != null ? " · " + fmt(followers) + " người theo dõi" : ""}</small>
+        <small>Thấy lần đầu ${fullAt(data.first)} · lần cuối ${fullAt(data.last)}</small></div></div>
+    <div class="viewerTiles">${tiles}</div>
+    <h3>Theo kênh</h3>
+    <div class="tableScroll"><table class="viewerTable"><thead><tr><th scope="col">Kênh</th><th scope="col">Phiên</th>
+      <th scope="col">Bình luận</th><th scope="col">Tim</th><th scope="col">Xu</th></tr></thead><tbody>${channels}</tbody></table></div>
+    <h3>Các phiên đã tham gia${data.lives.length < t.lives ? ` <small>${fmt(data.lives.length)}/${fmt(t.lives)} mới nhất</small>` : ""}</h3>
+    <div class="tableScroll"><table class="viewerTable"><thead><tr><th scope="col">Lần đầu thấy</th><th scope="col" class="text">Kênh</th>
+      <th scope="col">Tương tác</th><th scope="col">Bình luận</th><th scope="col">Xu</th></tr></thead><tbody>${lives}</tbody></table></div>
+    ${comments ? `<h3>Bình luận gần đây</h3><ol class="viewerComments">${comments}</ol>` : ""}`;
+  icons();
+}
+$("viewerBody").onclick = personClick;
+$("closeViewer").onclick = () => $("viewer").close();
 // One tooltip for every column; follows hover and keyboard focus.
 function statsTip(event) {
   const col = event.target.closest?.(".col");

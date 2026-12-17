@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { dataPath } from "./paths.js";
 
-const defaultFile = ".recorder/saved-channels.json";
+const defaultFile = dataPath("saved-channels.json");
 const maxChannels = 500;
 const pattern = /^\w[\w.]{0,63}$/;
 

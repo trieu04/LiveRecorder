@@ -2,7 +2,11 @@ import { account, avatarFile } from "./accounts.js";
 import { connectionInfo, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
 import { imageUrl, interaction } from "./participants.js";
-import { recordingRoot, configure, storage, indexSessions, recordingBytes } from "./storage.js";
+import { recordingRoot, configure, storage, indexSessions, recordingBytes, local } from "./storage.js";
+import { base } from "./paths.js";
+import { localNode } from "./node.js";
+import { deleteRecording, ingest, openEvents } from "./db/events.js";
+import { searchComments, viewerHistory } from "./db/search.js";
 import { createServer } from "node:http";
 import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
 import { readChannelNotes, saveChannelNote } from "./channel-notes.js";
@@ -11,7 +15,6 @@ import { readSavedChannels, updateSavedChannels } from "./saved-channels.js";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 import { parsePreviewMinutes, previewFrames } from "./previews.js";
@@ -22,12 +25,27 @@ import { channelStats } from "./channel-stats.js";
 const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
-const base = fileURLToPath(new URL("../", import.meta.url));
-const root = join(base, "recordings");
-await mkdir(root, { recursive: true, mode: 0o700 });
+await mkdir(local, { recursive: true, mode: 0o700 });
 const host = "127.0.0.1:" + (process.env.PORT || 7450);
 process.chdir(base);
 const cache = new Map();
+// Opened on first use; the recorder keeps it up to date.
+let events;
+let caughtUp = 0;
+let catching = null;
+// The recorder copies journals every 10 seconds. This covers sessions recorded
+// while it was off, before searching across every channel.
+function catchUp() {
+  events ??= openEvents();
+  if (catching || Date.now() - caughtUp < 10000) return catching;
+  caughtUp = Date.now();
+  catching = (async () => {
+    const nodeId = localNode().id;
+    for (const { dir, disk } of indexSessions().values())
+      await ingest(events, { nodeId, dir, disk }).catch(() => null);
+  })().finally(() => (catching = null));
+  return catching;
+}
 const running = await requestManager("list");
 const existing = [...(running.plans ?? []), ...running.jobs];
 if (existing.length) {
@@ -396,6 +414,12 @@ const server = createServer(async (req, res) => {
       preparing.add(id);
         try {
           await rm(session.dir, { recursive: true });
+          try {
+            events ??= openEvents();
+            deleteRecording(events, localNode().id, id);
+          } catch (error) {
+            console.warn("Không xóa được phiên khỏi database:", error.message);
+          }
           cache.delete(id);
           failed.delete(id);
           return send({});
@@ -472,7 +496,24 @@ const server = createServer(async (req, res) => {
       if (!/^\w[\w.]{0,63}$/.test(user ?? "")) return send({}, 400);
       const days = Number(url.searchParams.get("days") ?? 0);
       if (!Number.isSafeInteger(days) || days < 0 || days > 3650) return send({}, 400);
-      return send(await channelStats(user, indexSessions(), { days, active: new Set(jobs.keys()) }));
+      events ??= openEvents();
+      return send(await channelStats(user, indexSessions(), {
+        days, active: new Set(jobs.keys()), db: events, nodeId: localNode().id,
+      }));
+    }
+    if (path === "/comments" && req.method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      const channel = url.searchParams.get("channel") || null;
+      if (q.length > 200 || (channel && !/^\w[\w.]{0,63}$/.test(channel))) return send({}, 400);
+      await catchUp();
+      return send(searchComments(events, { q, channel: channel?.toLowerCase(), limit: 50 }));
+    }
+    if (path === "/viewer" && req.method === "GET") {
+      const key = url.searchParams.get("key") ?? "";
+      if (!/^(id|sec|name):\S{1,200}$/.test(key)) return send({}, 400);
+      await catchUp();
+      const history = viewerHistory(events, key);
+      return history ? send(history) : send({ error: "Không tìm thấy người xem" }, 404);
     }
     if (
       path === "/sessions" ||

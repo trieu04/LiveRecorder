@@ -34,8 +34,11 @@ Công cụ dùng tiktok-live-connector với dịch vụ ký mặc định bên 
 - `native/` chứa mã Swift và lệnh biên dịch ShazamKit.
 - `tests/unit/` chứa kiểm thử đơn vị. Chạy bằng `pnpm test`.
 - `tests/e2e/` chứa các kịch bản kiểm tra giao diện bằng Chrome.
+- `docs/` chứa tài liệu thiết kế, gồm `database-design.md` cho database và đồng bộ nhiều máy.
 
-Chạy các lệnh từ thư mục gốc của dự án. Bản ghi mặc định nằm trong `recordings/`, lịch ghi trong `.recorder/` và cấu hình ổ lưu trong `storage.local.json`.
+Chạy các lệnh từ thư mục gốc của dự án. Bản ghi mặc định nằm trong `recordings/`, lịch ghi trong `.recorder/` và cấu hình ổ lưu trong `storage.local.json`. Biến `LIVE_RECORDER_HOME` chuyển cả ba sang thư mục khác. Kết hợp với `PORT`, có thể chạy hai bản song song trên một máy, ví dụ `LIVE_RECORDER_HOME=/tmp/lr2 PORT=7460 pnpm run web`.
+
+Recorder chép sự kiện của mọi phiên vào `.recorder/events.sqlite` (SQLite có sẵn trong Node 24). Lần đầu chạy, recorder nạp toàn bộ phiên cũ. Sau đó nó nạp phiên đang ghi mỗi 10 giây. JSONL vẫn là dữ liệu gốc. `pnpm db:rebuild` xóa và dựng lại database từ JSONL khi recorder đang tắt. Không đặt `.recorder/` trên ổ exFAT.
 
 ## Giao diện web
 
@@ -137,8 +140,10 @@ Mở tab **Thống kê** hoặc bấm biểu tượng biểu đồ trên thẻ k
 - **Theo từng phiên** vẽ một cột cho mỗi phiên theo chỉ số đã chọn, kèm đường trung bình. Bấm cột hoặc giờ bắt đầu trong bảng **Các phiên** để mở phiên trong Phòng xem.
 - **Khung giờ LIVE** đếm số phiên có ghi trong từng giờ theo giờ Việt Nam, giúp chọn giờ hẹn ghi.
 - Các danh sách xếp hạng người tặng quà, quà, người bình luận và người xuất hiện ở nhiều phiên. Người tương tác được nhận diện theo ID TikTok, Sec UID hoặc tên tài khoản, giống Phòng xem.
+- **Tìm bình luận** tìm trong kênh đang chọn, hoặc mọi kênh khi bật **Mọi kênh**. Gõ không dấu vẫn khớp, ví dụ "dep qua" khớp "Đẹp quá". Bấm nút phát để mở phiên với danh sách tương tác lọc sẵn tới bình luận đó.
+- Bấm tên một người để xem **Lịch sử người xem**: số phiên, bình luận, tim và xu quà theo từng kênh, các phiên người đó tham gia và bình luận gần đây.
 
-Số liệu chỉ gồm phần đã ghi, không gồm thời gian LIVE trước khi kết nối hoặc khi mất kết nối. Xu quà dùng cùng cách gộp combo và bảng giá như Phòng xem. Quà chưa rõ giá được đếm riêng. Trang không gửi yêu cầu tới TikTok. Máy chủ web đọc `events.jsonl` và `stats.csv` của các lần ghi và giữ kết quả trong bộ nhớ đến khi tệp thay đổi. Khi kênh đang ghi, trang tự cập nhật mỗi phút. Bấm **Làm mới** để cập nhật ngay.
+Số liệu chỉ gồm phần đã ghi, không gồm thời gian LIVE trước khi kết nối hoặc khi mất kết nối. Xu quà dùng cùng cách gộp combo và bảng giá như Phòng xem. Quà chưa rõ giá được đếm riêng. Trang không gửi yêu cầu tới TikTok. Số liệu lấy từ `events.sqlite`, và web tự nạp phần recorder chưa chép. Một bình luận nhận được ở hai lần ghi của cùng phiên live chỉ được tính một lần. Khi kênh đang ghi, trang tự cập nhật mỗi phút. Bấm **Làm mới** để cập nhật ngay.
 
 ## Ổ lưu trữ và xóa phiên
 

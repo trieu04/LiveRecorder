@@ -9,7 +9,7 @@ test("Cache chủ kênh dùng chung cho web và phiên ghi, hết hạn sau 7 ng
   t.after(() => rm(dir, { recursive: true, force: true }));
   const src = join(dir, "src");
   await mkdir(src);
-  for (const file of ["accounts.js", "participants.js"])
+  for (const file of ["accounts.js", "participants.js", "paths.js"])
     await copyFile(new URL("../../src/" + file, import.meta.url), join(src, file));
   await writeFile(join(src, "probe.js"), `
     export let requests = 0;

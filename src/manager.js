@@ -10,14 +10,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, createConnection } from "node:net";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
-import { recordingRoot } from "./storage.js";
+import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
+import { Ingester, openEvents } from "./db/events.js";
+import { base, dataDir, dataPath, socketPath } from "./paths.js";
+import { localNode } from "./node.js";
 
-const base = fileURLToPath(new URL("../", import.meta.url));
 // Saved channels are checked in rounds: on request, or every 15-20 minutes so
 // badges never get too old. An open or background page costs no requests.
 const roundEvery = [15 * 60 * 1000, 20 * 60 * 1000];
@@ -25,17 +27,17 @@ const roundGap = 3000;
 const roundJitter = 1000;
 // A channel checked this recently, e.g. by its auto plan, is not asked again.
 const recentCheck = 60 * 1000;
-const socket = ".recorder/control.sock";
-const file = ".recorder/plans.json";
+// Live recordings are copied into events.sqlite this often.
+const ingestEvery = 10 * 1000;
+const file = dataPath("plans.json");
 
 // One local manager owns the children even across web server restarts.
-// Use a short relative Unix socket path (macOS limits it to 104 bytes).
 export const offlineMessage =
   "Bộ ghi chưa chạy. Mở terminal riêng và chạy pnpm run recorder.";
 
 // A short connection per command lets the web server survive recorder restarts.
 export async function requestManager(command, data) {
-  const client = createConnection(socket);
+  const client = createConnection(socketPath());
   try {
     await once(client, "connect");
     const lines = createInterface({ input: client });
@@ -75,7 +77,17 @@ async function runManager() {
   const plans = new Map();
   const interrupted = new Set();
   process.chdir(base);
-  mkdirSync(".recorder", { recursive: true, mode: 0o700 });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const node = localNode();
+  const socket = socketPath();
+  let ingester = null;
+  try {
+    ingester = new Ingester(openEvents(), node.id);
+  } catch (error) {
+    // Recording never depends on the database.
+    console.warn("Không mở được database sự kiện:", error.message);
+  }
+  let nextIngest = 0;
   const checks = new LiveChecks(readChecks());
   // LIVE state is separate from recording: one answer per channel, shared by
   // auto plans and saved channels, so a channel never costs two requests.
@@ -111,7 +123,8 @@ async function runManager() {
     }
   }
   function record(config) {
-    const { name, interval, quality, disk } = config;
+    const { name, interval, quality } = config;
+    const disk = config.disk ?? currentDisk();
     const key = name.toLowerCase();
     const dir = mkdtempSync(
       join(
@@ -123,7 +136,7 @@ async function runManager() {
     const child = spawn(
       process.execPath,
       [
-        "src/record.js", name, String(interval), quality,
+        join(base, "src/record.js"), name, String(interval), quality,
         ...(quality === "none" ? ["--preview-minutes=" + (config.previewMinutes ?? 10)] : []),
         ...(config.adaptive ? ["--adaptive"] : []),
       ],
@@ -132,16 +145,24 @@ async function runManager() {
         stdio: ["ignore", "inherit", "inherit", "ipc"],
       },
     );
-    const job = { ...config, child, stopping: false, id };
+    const job = { ...config, child, stopping: false, id, dir, disk };
+    // Folders of this job: one more each time adaptive quality rotates.
+    const parts = [dir];
     jobs.set(key, job);
     child.on("message", (message) => {
-      if (message?.part) job.id = message.part;
+      if (!message?.part) return;
+      job.id = message.part;
+      parts.push(join(dirname(dir), message.part));
+      job.dir = parts.at(-1);
+      ingester?.add(parts.at(-2), { disk });
     });
     console.log("Đang kết nối @" + name);
     child.once("error", () => interrupted.add(id));
     child.once("close", (code) => {
       if (code !== 0) interrupted.add(id);
       jobs.delete(key);
+      // summary.json of every part is written before the child exits.
+      for (const part of parts) ingester?.add(part, { disk, close: true });
       // The recording knew the room was on air; after it, the state is unknown.
       lives.delete(key);
       console.log("Kết thúc @" + name);
@@ -190,6 +211,10 @@ async function runManager() {
       if (plan.config.end && now >= plan.config.end) remove(key);
     }
     if (now >= nextRound) checkSaved();
+    if (ingester && now >= nextIngest) {
+      nextIngest = now + ingestEvery;
+      for (const job of jobs.values()) ingester.add(job.dir, { disk: job.disk });
+    }
     const next = !pendingChecks && checks.take(plans, jobs, now);
     if (next) {
       dirty = true;
@@ -263,6 +288,7 @@ async function runManager() {
           nextAt: nextRound,
         },
         online: !stopping,
+        node: { id: node.id, name: node.name, role: node.role },
         supportsAdaptive: true,
         checks: checks.settings,
         jobs: [...jobs.values()].map(({ child, ...job }) => job),
@@ -358,6 +384,10 @@ async function runManager() {
     for (const config of JSON.parse(readFileSync(file, "utf8"))) add(config);
   for (const { config } of plans.values())
     if (config.lastCheck) checks.last = Math.max(checks.last, config.lastCheck);
+  // Catch up on sessions written while the recorder was off. The first run
+  // reads every old session; batches yield so controls stay responsive.
+  if (ingester)
+    for (const { dir, disk } of indexSessions().values()) ingester.add(dir, { disk, close: true });
   const timer = setInterval(tick, 1000);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
     process.on(signal, shutdown);

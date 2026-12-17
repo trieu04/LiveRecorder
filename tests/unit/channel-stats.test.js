@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { channelStats, hoursCovered, reduceRecording } from "../../src/channel-stats.js";
+import { openEvents } from "../../src/db/events.js";
 
 const at = (iso, ms, type, extra = {}) =>
   JSON.stringify({ at: iso, ms, type, viewers: null, hearts: null, ...extra });
@@ -27,6 +28,8 @@ test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người 
     recording(root, "host-2026-12-01T13-00-00.000Z-a", [
       at("2026-12-01T13:00:00.000Z", 0, "connected", { roomId: "77", viewers: 10 }),
       at("2026-12-01T13:00:01.000Z", 1000, "chat", { userId: "1", username: "fan", viewers: 12 }),
+      // The next recording of this room receives the same message again.
+      at("2026-12-01T13:29:00.000Z", 1740000, "chat", { userId: "2", username: "other", messageId: "c1" }),
       // A combo reports growing counts; only the final count is priced.
       gift("2026-12-01T13:00:02.000Z", 2000, { repeatCount: 1, messageId: "m1" }),
       gift("2026-12-01T13:00:03.000Z", 3000, { repeatCount: 5, messageId: "m2" }),
@@ -35,6 +38,7 @@ test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người 
     // Reconnect to the same room: joins the first live.
     recording(root, "host-2026-12-01T13-31-00.000Z-b", [
       at("2026-12-01T13:31:00.000Z", 0, "connected", { roomId: "77" }),
+      at("2026-12-01T13:31:01.000Z", 1000, "chat", { userId: "2", username: "other", messageId: "c1" }),
       at("2026-12-01T13:31:05.000Z", 5000, "like", { userId: "2", username: "other", likes: 7, viewers: 30 }),
       at("2026-12-01T14:10:00.000Z", 2340000, "sample"),
     ]),
@@ -47,13 +51,18 @@ test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người 
       at("2026-12-01T13:00:00.000Z", 0, "connected", { roomId: "99" }),
     ]),
   ]);
-  const stats = await channelStats("Host", index);
+  const db = openEvents(":memory:");
+  t.after(() => db.close());
+  const options = { db, nodeId: "n1" };
+  const stats = await channelStats("Host", index, options);
   assert.equal(stats.totals.lives, 2);
   assert.equal(stats.totals.recordings, 3);
   const [first, second] = stats.lives;
   assert.deepEqual(first.ids, ["host-2026-12-01T13-00-00.000Z-a", "host-2026-12-01T13-31-00.000Z-b"]);
   assert.equal(first.peakViewers, 30);
-  assert.equal(first.averageViewers, 10);
+  // Samples come from events.jsonl: b saw 30 viewers for 39 minutes.
+  assert.equal(first.averageViewers, 21);
+  assert.equal(first.counts.chat, 2);
   assert.equal(first.coins, 5);
   assert.equal(first.likes, 7);
   assert.equal(first.people, 2);
@@ -66,7 +75,7 @@ test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người 
   // 13:00–14:10 UTC is 20:00–21:10 in Vietnam.
   assert.equal(stats.hours[20], 2);
   assert.equal(stats.hours[21], 1);
-  const recent = await channelStats("host", index, { days: 1 });
+  const recent = await channelStats("host", index, { ...options, days: 1 });
   assert.equal(recent.totals.lives, 0);
 });
 

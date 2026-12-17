@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { parseInterval, parseQuality } from "./media.js";
 import { parsePreviewMinutes } from "./previews.js";
+import { dataDir, dataPath } from "./paths.js";
 
-const file = ".recorder/recording-settings.json";
+const file = dataPath("recording-settings.json");
 
 function normalize(input, defaults = false) {
   if (typeof input?.quality !== "string") throw Error("Thiếu chế độ ghi.");
@@ -43,7 +44,7 @@ export function saveRecordingSettings({ defaults, channels = {} }, missingOnly =
     changed = true;
   }
   if (changed) {
-    mkdirSync(".recorder", { recursive: true, mode: 0o700 });
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const temp = file + "." + process.pid + ".tmp";
     writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
     renameSync(temp, file);

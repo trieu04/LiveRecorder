@@ -655,6 +655,16 @@
       placeholder="Lịch live, sản phẩm, liên hệ…"></textarea>
     <small class="labelHelp">Tự lưu khi bạn ngừng gõ.</small>
   </div>
+  <dialog id="viewer" aria-labelledby="viewerTitle">
+    <section>
+      <h2 id="viewerTitle"><i data-lucide="user-round-search"></i>Lịch sử người xem</h2>
+      <button id="closeViewer" aria-label="Đóng lịch sử người xem" aria-keyshortcuts="Escape">
+        <kbd aria-hidden="true">Esc</kbd>
+        <i data-lucide="x"></i>
+      </button>
+    </section>
+    <div id="viewerBody" aria-live="polite"></div>
+  </dialog>
   <dialog id="music" aria-labelledby="musicTitle">
     <section>
       <h2 id="musicTitle"><i data-lucide="audio-lines"></i>ShazamKit</h2>

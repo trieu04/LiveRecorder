@@ -1,6 +1,6 @@
 # Thiết kế database và đồng bộ nhiều máy
 
-Trạng thái: đã triển khai bước 0–8. Bước 9 đã chuẩn bị tệp chạy dịch vụ, chưa triển khai lên `osv` (xem "Các bước triển khai"). Cập nhật 2026-12-17.
+Trạng thái: đã triển khai bước 0–9. `osv` là máy chính, Mac mini là máy phụ (xem "Các bước triển khai"). Cập nhật 2026-12-18.
 
 ## Mục tiêu
 
@@ -524,7 +524,7 @@ Video của máy phụ không đưa lên máy chính. Video do chính `osv` ghi 
 | 6 ✅ | Gửi sự kiện, tệp và lệnh xóa lên máy chính, `archive/`, thư viện và thống kê toàn hệ thống trên máy chính | Phiên của máy phụ xuất hiện trên `osv`. Xóa trên máy phụ thì mất trên `osv` |
 | 7 ✅ | Chia việc: `max_jobs`, `max_video`, chọn máy khi tạo lịch và ghi ngay, lệnh tức thời, chia vòng kiểm tra, hiện tải trên web | Hai bản trên cùng máy nhận lịch theo tải. Bản đầy chỗ chuyển được lịch cho bản kia |
 | 8 ✅ | Chuyển lịch khi máy ngoại tuyến và trả về máy nhà | Tắt một bản 5 phút thì lịch sang bản kia. Bật lại thì lịch về. Thử hai máy cùng tạo lịch một kênh khi mất kết nối |
-| 9 | Chạy trên Linux, systemd, SSH tunnel tự khởi động lại, sao lưu tự động | Triển khai thật với `osv` và Mac mini |
+| 9 ✅ | Chạy trên Linux, systemd, SSH tunnel tự khởi động lại, sao lưu tự động | Triển khai thật với `osv` và Mac mini |
 
 Bước 0–4 có ích ngay cả khi chỉ có một máy. Bước 5 trở đi mới cần `osv`.
 
@@ -550,6 +550,13 @@ Kết quả bước 4–8 (2026-12-17, Mac mini, hai bản chạy song song):
 - Bước 7: `max_jobs` là giới hạn cứng trong manager. Máy chính chọn máy theo tải, gửi lệnh `start`, `stop`, `checkSaved`, `recordPlan`. Web có ô "Máy ghi", ô chuyển máy trên từng lịch, bảng "Máy ghi" trong Cài đặt và nhật ký vận hành gần đây.
 - Bước 8: máy chính chạy `rebalance()` mỗi 5 giây: chuyển lịch khỏi máy ngoại tuyến quá 5 phút và trả lịch về máy nhà. Kiểm tra e2e ở `tests/e2e/check-sync.mjs`. Máy phụ đi qua một proxy TCP mà kịch bản cắt được, giống SSH tunnel bị đứt. Kịch bản gồm sửa hai chiều, sửa khi mất kết nối, hai máy cùng tạo lịch một kênh khi mất kết nối, xóa phiên, ghi trên máy khác, chuyển lịch khi đầy, chuyển bằng tay, chuyển khi ngoại tuyến rồi về nhà, chia vòng kiểm tra, sao lưu và `db:rebuild` từ `archive/`. `LIVE_RECORDER_TIME_SCALE=0.02` thu mọi khoảng thời gian đồng bộ để chạy trong khoảng 1 phút. Giao diện kiểm tra ở `tests/e2e/check-sync-ui.mjs`.
 - Bước 9 (đã làm một phần): `deploy/systemd/` (recorder, web, SSH tunnel cho máy Linux), `deploy/launchd/` (SSH tunnel cho Mac), sao lưu tự động. Tìm nhạc báo rõ là chỉ chạy trên macOS. Kiểm thử đơn vị và các e2e `check-pack`, `check-state`, `check-sync` đã chạy đạt trong container Linux `node:24`. Có 6 bài kiểm thử đơn vị không chạy được trong container, vì container không có ffmpeg. Còn lại: cài Node 24 và yt-dlp trên `osv`, triển khai thật và đo tải.
+- Bước 9, triển khai thật (2026-12-17):
+  - `osv` (Ubuntu 26.04, aarch64, Node 26.15 qua vite-plus) đã chạy LiveRecorder bản cũ trong tmux với 19 lịch. Dừng bộ ghi, kéo code mới, `pnpm node:invite "Mac mini" --self osv`, rồi chạy lại trong các pane tmux cũ. Chưa chuyển sang systemd: các unit trong `deploy/systemd/` dùng `/usr/bin/env node`, nên khi dùng phải trỏ tới Node của vite-plus.
+  - Tệp JSON cũ của `osv` nhập đủ: 20 kênh đã lưu, 19 lịch, 15 ghi chú.
+  - Giới hạn tách thành hai loại: `max_jobs` cho kênh chỉ dữ liệu, `max_video` cho kênh có hình (migration `002-max-video.sql` thay cờ `video`). `osv` đặt 12/4, Mac mini tạm đặt 12/4.
+  - Mac mini: tunnel tới cổng 7451 chạy bằng devt-tunnel (mục `liverecorder-sync`, nhóm `devt-music`, tự bật khi mở app) thay cho `deploy/launchd`. Recorder và web chạy bằng các mục devt-tunnel `pnpm-run-recorder` và `npm-run-web` sẵn có. Mac không chạy bộ ghi lúc tham gia nên không có phiên nào bị ngắt.
+  - Lần tham gia đầu, Mac gửi 86 phiên cũ (khoảng 340 MB nhật ký sự kiện) lên `osv` trong khoảng 8 phút. Bản đầu tiên gửi hết phần tồn rồi mới kéo dữ liệu về. Đã sửa: mỗi vòng chỉ gửi tối đa 10 giây (`timing.uploadSlice`). Bản sửa có hiệu lực ở lần chạy lại tiếp theo của bộ ghi trên Mac.
+  - Sau khi đồng bộ, hai máy thấy cùng 31 lịch và 31 kênh đã lưu. Thư viện của `osv` có 87 phiên của Mac. Tải của `osv` khi ghi 5 kênh dữ liệu khoảng 0,2–0,3.
 
 Chỗ khác so với thiết kế ban đầu:
 

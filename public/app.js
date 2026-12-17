@@ -2248,14 +2248,15 @@ function channelDetails(user) {
     : !hasVideo(cfg.quality) ? "Chỉ ảnh bìa"
     : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
   const deadline = session ? deadlineText(session) : "";
-  const machine = !multiNode() ? ""
+  // Always shown, also when no machine is picked and the load decides.
+  const machine = session ? esc(state.node?.name || "Máy này")
+    : remote ? esc(remote.nodeName || "Máy khác")
     : plan ? (plan.ownerName ? esc(plan.ownerName) : "Đang chọn máy") +
       (plan.home && plan.home !== plan.owner ? " · máy nhà " + esc(nodeById(plan.home)?.name ?? "") : "")
-    : session ? esc(state.node?.name ?? "")
-    : savedNodeText(key) + (savedNode(key) ? "" : " · máy chính chọn theo tải");
+    : savedNodeText(key) + (savedNode(key) ? "" : multiNode() ? " · máy chính chọn theo tải" : " · máy này");
   const where = job?.folder || plan?.folder || job?.disk || plan?.disk;
   // Another machine's job settings are not shared; its plan, if any, still is.
-  const config = remote && !plan ? fact("Trạng thái", status) : [
+  const config = remote && !plan ? fact("Trạng thái", status) + fact("Máy", machine) : [
     fact("Trạng thái", status),
     fact("Nội dung", esc(content.trim())),
     hasVideo(cfg.quality) ? fact("Thích ứng", cfg.adaptive ? "Bật · tự hạ chất lượng khi mạng yếu" : "Tắt") : "",

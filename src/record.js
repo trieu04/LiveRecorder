@@ -80,7 +80,7 @@ async function finish(reason, failed = false) {
   live.disconnect().catch(() => {});
   if (!missing && !dataOnly && !audioOnly) await (mediaTask ?? startMedia());
   await Promise.all(saving);
-  console.log(reason, await analyze(dir));
+  await analyze(dir); // summary.json holds the stats; keep the console quiet.
   if (missing) console.error("Chưa ghi được phiên LIVE.");
   process.exit(failed || missing || disconnected ? 1 : 0);
 }

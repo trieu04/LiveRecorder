@@ -2185,6 +2185,30 @@ function channelHTML(item) {
   return card;
 }
 
+// Replaces a container's children, but keeps elements that are still there
+// (same tag, same data-* attributes) in place, so their CSS transitions play
+// and focus stays. Only added or removed elements touch the DOM tree.
+function morph(container, html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const id = (el) => el.tagName + [...el.attributes].filter((a) => a.name.startsWith("data-"))
+    .map((a) => a.name + "=" + a.value).join();
+  const pool = new Map();
+  for (const el of container.children) pool.set(id(el), [...(pool.get(id(el)) ?? []), el]);
+  const wanted = [...template.content.children].map((el) => {
+    const old = pool.get(id(el))?.shift();
+    if (!old) return el;
+    for (const { name } of [...old.attributes]) if (!el.hasAttribute(name)) old.removeAttribute(name);
+    for (const { name, value } of [...el.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+    if (old.innerHTML !== el.innerHTML) old.innerHTML = el.innerHTML;
+    return old;
+  });
+  for (const rest of pool.values()) for (const el of rest) el.remove();
+  wanted.forEach((el, i) => {
+    if (container.children[i] !== el) container.insertBefore(el, container.children[i] ?? null);
+  });
+}
+
 // Channel page filters.
 const channelTags = new Set();
 let tagMatch = "any";
@@ -2281,7 +2305,7 @@ function renderFavorites(users) {
     .join("");
   if ($("channelStatus").dataset.key !== statusHTML) {
     $("channelStatus").dataset.key = statusHTML;
-    $("channelStatus").innerHTML = statusHTML;
+    morph($("channelStatus"), statusHTML);
   }
   $("tagFilter").hidden = !tagList.length;
   const shown = tagList.filter(({ tag }) => tagCounts.get(tagKey(tag)) || channelTags.has(tagKey(tag)));
@@ -2304,7 +2328,7 @@ function renderFavorites(users) {
     ${tagFilterOn() ? `<button type="button" class="clearTag" data-cleartags>${icon("x")}Bỏ lọc nhãn</button>` : ""}`;
   if ($("tagFilter").dataset.key !== tagHTML) {
     $("tagFilter").dataset.key = tagHTML;
-    $("tagFilter").innerHTML = tagHTML;
+    morph($("tagFilter"), tagHTML);
   }
   $("favoriteCount").textContent = items.length === total ? total : items.length + "/" + total;
   items = items.map((item) => {

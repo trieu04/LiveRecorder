@@ -4003,10 +4003,30 @@ body.reviewing #sessionRail {
   }
 }
 @media (max-width: 700px) {
+  /* The tabs scroll sideways; a scrollbar that never hides shows there is more. */
   .segmented {
     flex-wrap: nowrap;
     overflow-x: auto;
-    scrollbar-width: none;
+    padding-bottom: 6px;
+    scroll-behavior: smooth;
+  }
+  .segmented::-webkit-scrollbar {
+    height: 4px;
+  }
+  .segmented::-webkit-scrollbar-track {
+    margin-inline: 8px;
+    border-radius: 2px;
+    background: #d9dce8;
+  }
+  .segmented::-webkit-scrollbar-thumb {
+    border-radius: 2px;
+    background: #8b92ad;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .segmented {
+      scrollbar-width: thin;
+      scrollbar-color: #8b92ad #d9dce8;
+    }
   }
   .segmented button {
     flex: none;
@@ -5458,4 +5478,13 @@ body.reviewing #sessionRail {
 .nodeName svg {
   width: 13px;
   height: 13px;
+}
+
+/* Tabs and label chips ease into their selected look. */
+@media (prefers-reduced-motion: no-preference) {
+  .segmented button,
+  .tag {
+    transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease,
+      border-color 0.18s ease, filter 0.18s ease;
+  }
 }

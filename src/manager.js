@@ -1,14 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, createConnection } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -16,7 +8,14 @@ import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
 import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
-import { Ingester, openEvents } from "./db/events.js";
+import { Ingester, ingestSystem, openEvents } from "./db/events.js";
+import { bumpRev, plans as allPlans, setRuntime } from "./db/state.js";
+import { Hub, startSyncServer } from "./sync/server.js";
+import { SyncClient } from "./sync/client.js";
+import { timing } from "./sync/timing.js";
+import { change, exportLegacy, stateDb } from "./shared-state.js";
+import { systemEvent, systemFile } from "./system-events.js";
+import { compressInteractions } from "./interactions.js";
 import { base, dataDir, dataPath, socketPath } from "./paths.js";
 import { localNode } from "./node.js";
 
@@ -29,7 +28,8 @@ const roundJitter = 1000;
 const recentCheck = 60 * 1000;
 // Live recordings are copied into events.sqlite this often.
 const ingestEvery = 10 * 1000;
-const file = dataPath("plans.json");
+// Plans edited elsewhere (another machine, the primary) are picked up this often.
+const reloadEvery = 5 * 1000;
 
 // One local manager owns the children even across web server restarts.
 export const offlineMessage =
@@ -80,6 +80,7 @@ async function runManager() {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const node = localNode();
   const socket = socketPath();
+  const db = stateDb();
   let ingester = null;
   try {
     ingester = new Ingester(openEvents(), node.id);
@@ -88,6 +89,19 @@ async function runManager() {
     console.warn("Không mở được database sự kiện:", error.message);
   }
   let nextIngest = 0;
+  let nextReload = 0;
+  let nextBalance = 0;
+  // The first daily copy of state.sqlite a minute after start.
+  let nextBackup = Date.now() + timing.firstBackup;
+  let hub = null;
+  let client = null;
+  // Consecutive failed LIVE checks, reported so the primary can spare this IP.
+  let checkErrors = 0;
+  let checkErrorAt = 0;
+  const ownRow = () => db.get("SELECT * FROM nodes WHERE id = ?", node.id);
+  // Hard limit on parallel recordings; a standalone machine has none.
+  const maxJobs = () => (node.role === "standalone" ? Infinity : ownRow()?.max_jobs ?? Infinity);
+  const full = () => jobs.size >= maxJobs();
   const checks = new LiveChecks(readChecks());
   // LIVE state is separate from recording: one answer per channel, shared by
   // auto plans and saved channels, so a channel never costs two requests.
@@ -96,25 +110,53 @@ async function runManager() {
   let nextRound = 0;
   let pendingChecks = 0;
   let stopping = false;
-  // A full disk must not crash the manager or leave a rejected schedule running.
+  // Plans live in state.sqlite; only the runtime part (last check, storage) is
+  // written on every change. A busy database must not stop recordings.
   let dirty = false;
   const save = () => {
-    writeFileSync(
-      file + ".tmp",
-      JSON.stringify([...plans.values()].map((p) => p.config)),
-      { mode: 0o600 },
-    );
-    renameSync(file + ".tmp", file);
+    db.transaction(() => {
+      for (const [key, { config, status }] of plans)
+        setRuntime(db, key, { status, lastCheck: config.lastCheck, disk: config.disk, folder: config.folder });
+    });
     dirty = false;
   };
   function remove(key) {
     if (!plans.delete(key)) return;
-    dirty = true;
     try {
-      save();
-    } catch {
-      /* Retry on the next tick. */
+      change("plan", key, "delete", { owner: node.id });
+    } catch (error) {
+      // Moved to another machine meanwhile: it is no longer ours anyway.
+      if (!error.rows) console.warn("Không xóa được lịch @" + key + ":", error.message);
     }
+  }
+  // Brings the in-memory plans in line with state.sqlite. Runtime values in
+  // memory are newer than the stored ones, so they are kept.
+  function reload() {
+    let list;
+    try {
+      list = allPlans(db, node.id);
+    } catch {
+      return;
+    }
+    const seen = new Set();
+    for (const config of list) {
+      seen.add(config.name);
+      const plan = plans.get(config.name);
+      if (!plan) {
+        plans.set(config.name, { config, status: "waiting" });
+        if (config.lastCheck) checks.last = Math.max(checks.last, config.lastCheck);
+        continue;
+      }
+      const { lastCheck, disk, folder } = plan.config;
+      plan.config = { ...config, lastCheck: lastCheck ?? config.lastCheck, disk: disk ?? config.disk, folder: folder ?? config.folder };
+    }
+    for (const key of plans.keys())
+      if (!seen.has(key)) {
+        // Another machine owns it now. A running recording finishes normally.
+        plans.delete(key);
+        systemEvent("planLost", { channel: key });
+        console.log("Lịch @" + key + " đã chuyển sang máy khác");
+      }
   }
   function stop(job) {
     if (!job.stopping) {
@@ -123,6 +165,10 @@ async function runManager() {
     }
   }
   function record(config) {
+    if (full()) {
+      systemEvent("noCapacity", { channel: config.name, jobs: jobs.size });
+      return { error: `Máy này đã ghi đủ ${maxJobs()} phiên.` };
+    }
     const { name, interval, quality } = config;
     const disk = config.disk ?? currentDisk();
     const key = name.toLowerCase();
@@ -149,7 +195,10 @@ async function runManager() {
     // Folders of this job: one more each time adaptive quality rotates.
     const parts = [dir];
     jobs.set(key, job);
+    systemEvent("recordStart", { channel: key, folder: id, quality });
     child.on("message", (message) => {
+      if (message?.system?.type)
+        systemEvent(message.system.type, { ...message.system.data, channel: key, folder: job.id });
       if (!message?.part) return;
       job.id = message.part;
       parts.push(join(dirname(dir), message.part));
@@ -161,8 +210,13 @@ async function runManager() {
     child.once("close", (code) => {
       if (code !== 0) interrupted.add(id);
       jobs.delete(key);
+      systemEvent("recordEnd", { channel: key, folder: job.id, code });
       // summary.json of every part is written before the child exits.
       for (const part of parts) ingester?.add(part, { disk, close: true });
+      // record.js packs each part itself; this covers a child that was killed.
+      for (const part of parts) compressInteractions(part).catch(() => {});
+      // A secondary sends the finished session to the primary right away.
+      ingester?.running?.finally(() => client?.kick());
       // The recording knew the room was on air; after it, the state is unknown.
       lives.delete(key);
       console.log("Kết thúc @" + name);
@@ -176,11 +230,34 @@ async function runManager() {
     });
     return { id };
   }
-  function add(config) {
-    plans.set(config.name.toLowerCase(), {
-      config,
-      status: "waiting",
-    });
+  // owner: this machine, another one, or "" to let the primary choose.
+  function add(config, owner = node.id) {
+    const key = config.name.toLowerCase();
+    const { disk, folder, lastCheck, ...shared } = config;
+    const { rows } = change("plan", key, "create", { ...shared, home: owner, owner });
+    const placed = rows?.[0]?.row?.owner ?? owner;
+    if (placed !== node.id) return placed;
+    plans.set(key, { config: { ...config, name: key, home: node.id, owner: node.id }, status: "waiting" });
+    save();
+    return placed;
+  }
+  // The owner of a plan found its channel LIVE but is full: ask the primary
+  // to move the plan to a machine with room.
+  async function handoff(key, check) {
+    const plan = plans.get(key);
+    try {
+      const { to } = hub
+        ? hub.handoff(key, node.id, check)
+        : client?.online
+          ? await client.request("/sync/handoff", { method: "POST", body: { name: key, check } })
+          : { to: null };
+      if (to) {
+        plans.delete(key);
+        console.log(`Máy đã đủ phiên, chuyển lịch @${key} sang máy khác`);
+      } else if (plan) plan.status = "full";
+    } catch {
+      if (plan) plan.status = "full";
+    }
   }
   async function probe(key, plan) {
     pendingChecks++;
@@ -189,17 +266,23 @@ async function runManager() {
       const { liveNow } = await import("./probe.js");
       const live = await liveNow(plan.config.name);
       lives.set(key, { live, checkedAt: Date.now() });
+      checkErrors = 0;
+      systemEvent("check", { channel: key, live, plan: plan.config.mode });
       const { end, mode } = plan.config;
       if (stopping || plans.get(key) !== plan || (end && Date.now() >= end))
         return;
       plan.status = "waiting";
       // A plan added during a manual recording waits until that job ends.
       if (live && !jobs.has(key)) {
+        if (full()) return void handoff(key, lives.get(key));
         record(plan.config);
         if (mode === "timer") remove(key);
       }
-    } catch {
+    } catch (error) {
       plan.status = "retry";
+      checkErrors++;
+      checkErrorAt = Date.now();
+      systemEvent("checkError", { channel: key, error: error.message });
     } finally {
       pendingChecks--;
     }
@@ -210,10 +293,37 @@ async function runManager() {
     for (const [key, plan] of plans) {
       if (plan.config.end && now >= plan.config.end) remove(key);
     }
-    if (now >= nextRound) checkSaved();
+    // A secondary runs saved-channel rounds only when asked: the primary
+    // splits them between machines.
+    if (now >= nextRound && node.role !== "secondary") checkSaved();
+    if (hub && now >= nextBackup) {
+      nextBackup = now + timing.backup;
+      try {
+        backup();
+      } catch (error) {
+        console.warn("Không sao lưu được state.sqlite:", error.message);
+      }
+    }
+    if (hub && now >= nextBalance) {
+      nextBalance = now + Math.min(timing.status, 5000);
+      try {
+        hub.rebalance();
+      } catch (error) {
+        console.warn("Không phân lại lịch:", error.message);
+      }
+    }
     if (ingester && now >= nextIngest) {
       nextIngest = now + ingestEvery;
       for (const job of jobs.values()) ingester.add(job.dir, { disk: job.disk });
+      try {
+        ingestSystem(ingester.db, node.id, systemFile());
+      } catch {
+        /* Retried on the next pass. */
+      }
+    }
+    if (now >= nextReload) {
+      nextReload = now + reloadEvery;
+      reload();
     }
     const next = !pendingChecks && checks.take(plans, jobs, now);
     if (next) {
@@ -228,16 +338,33 @@ async function runManager() {
       }
     }
   }
+  // Primary: one copy of the shared data per day, the last 7 kept.
+  // events.sqlite needs none; it is rebuilt from archive/.
+  function backup() {
+    const dir = dataPath("backups");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = join(dir, "state-" + new Date().toISOString().slice(0, 10) + ".sqlite");
+    if (!existsSync(file)) {
+      db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`);
+      chmodSync(file, 0o600);
+    }
+    const copies = readdirSync(dir).filter((f) => /^state-\d{4}-\d\d-\d\d\.sqlite$/.test(f)).sort();
+    for (const old of copies.slice(0, -7)) rmSync(join(dir, old), { force: true });
+  }
   function shutdown() {
     if (!stopping) {
       stopping = true;
       clearInterval(timer);
+      client?.stop();
+      syncServer?.close();
+      syncServer?.closeAllConnections?.();
       console.log("Đang dừng bộ ghi và lưu các phiên…");
       for (const job of jobs.values()) stop(job);
     }
     if (!jobs.size && server.listening) server.close(() => process.exit(0));
   }
-  // Starts a round over all saved channels, or adds names to the running one.
+  // A round over saved channels. The primary splits it between online
+  // machines; a secondary asks the primary, or checks alone when offline.
   function checkSaved(names) {
     const now = Date.now();
     let list = names;
@@ -249,6 +376,16 @@ async function runManager() {
         list = [];
       }
     }
+    if (hub) return hub.splitChecks(list.map((name) => name.toLowerCase()), recentCheck);
+    if (client?.online && !names) {
+      client.request("/sync/check", { method: "POST", body: {} }).catch(() => localRound(list));
+      return {};
+    }
+    return localRound(list);
+  }
+  // Starts a local round, or adds names to the running one.
+  function localRound(list) {
+    const now = Date.now();
     const due = list.map((name) => name.toLowerCase()).filter((key) =>
       !jobs.has(key) && !(now - (lives.get(key)?.checkedAt ?? -Infinity) < recentCheck));
     if (!due.length) return;
@@ -266,8 +403,14 @@ async function runManager() {
     let wait = roundGap + (Math.random() * 2 - 1) * roundJitter;
     try {
       const { liveNow } = await import("./probe.js");
-      lives.set(key, { live: await liveNow(key), checkedAt: Date.now() });
-    } catch {
+      const live = await liveNow(key);
+      lives.set(key, { live, checkedAt: Date.now() });
+      checkErrors = 0;
+      systemEvent("check", { channel: key, live });
+    } catch (error) {
+      checkErrors++;
+      checkErrorAt = Date.now();
+      systemEvent("checkError", { channel: key, error: error.message });
       // Errors are often rate limits, so the rest of the round slows down.
       wait = 30000;
     } finally {
@@ -277,10 +420,73 @@ async function runManager() {
       if (!current.queue.length && round === current) round = null;
     }
   }
-  function handle(command, data) {
-    if (command === "list")
+  // Reported to the primary every 15 seconds, and used for its own load.
+  function status() {
+    return {
+      jobs: [...jobs.values()].map((j) => ({ name: j.name.toLowerCase(), id: j.id, quality: j.quality, mode: j.mode })),
+      plans: [...plans].map(([key, p]) => ({ name: key, status: jobs.has(key) ? "recording" : p.status })),
+      lives: Object.fromEntries(lives),
+      checkErrors,
+      checkErrorAt,
+    };
+  }
+  // Newest answer per channel from every machine.
+  function mergedLives() {
+    const merged = { ...(hub ? hub.lives() : client?.view?.lives ?? {}) };
+    for (const [key, value] of lives)
+      if (!merged[key] || merged[key].checkedAt <= value.checkedAt) merged[key] = { ...value, node: node.id };
+    return merged;
+  }
+  function nodeLoad() {
+    if (hub) return hub.load();
+    if (client) {
+      const list = client.view?.nodes ?? [];
+      // This machine's own numbers are always current, even offline.
+      const own = { id: node.id, name: node.name, role: "secondary", maxJobs: ownRow()?.max_jobs ?? null,
+        video: !!(ownRow()?.video ?? 1), online: true, jobs: jobs.size, recording: [...jobs.keys()], plans: plans.size };
+      return [...list.filter((n) => n.id !== node.id), own];
+    }
+    return [];
+  }
+  // Commands sent by the primary (or by itself when it picked this machine).
+  function runCommand(command) {
+    if (stopping) return { error: "Bộ ghi đang dừng" };
+    if (command.type === "start") {
+      const key = command.config.name.toLowerCase();
+      if (jobs.has(key)) return { error: "Kênh này đang được ghi" };
+      return record(command.config);
+    }
+    if (command.type === "stop") {
+      const job = [...jobs.values()].find((j) => j.id === command.id || j.name.toLowerCase() === command.name);
+      if (job) stop(job);
+      return {};
+    }
+    if (command.type === "checkSaved") {
+      localRound((command.names ?? []).filter((name) => typeof name === "string" && /^\w[\w.]{0,63}$/.test(name)));
+      return {};
+    }
+    if (command.type === "recordPlan") {
+      reload();
+      const key = command.name;
+      const plan = plans.get(key);
+      if (!plan || jobs.has(key)) return {};
+      if (command.check?.live) lives.set(key, { live: true, checkedAt: command.check.checkedAt ?? Date.now() });
+      const result = record(plan.config);
+      if (!result.error && plan.config.mode === "timer") remove(key);
+      return result;
+    }
+    return { error: "Lệnh không hợp lệ" };
+  }
+  const machines = () => new Map(nodeLoad().map((n) => [n.id, n]));
+  function planRow(key) {
+    return db.get("SELECT * FROM plans WHERE name = ? AND deleted = 0", key);
+  }
+  async function handle(command, data) {
+    if (command === "list") {
+      const load = machines();
+      const reports = hub ? new Map(hub.members().map((n) => [n.id, hub.report(n.id)])) : new Map();
       return {
-        lives: Object.fromEntries(lives),
+        lives: mergedLives(),
         liveRound: {
           running: !!round,
           done: round?.done ?? 0,
@@ -288,16 +494,30 @@ async function runManager() {
           nextAt: nextRound,
         },
         online: !stopping,
-        node: { id: node.id, name: node.name, role: node.role },
+        node: { id: node.id, name: node.name, role: node.role, maxJobs: Number.isFinite(maxJobs()) ? maxJobs() : null },
+        sync: hub ? { role: "primary", online: true } : client?.info() ?? null,
+        nodes: [...load.values()],
+        // Recordings running on other machines, for the channel list.
+        remoteJobs: [...load.values()].filter((n) => n.id !== node.id)
+          .flatMap((n) => n.recording.map((name) => ({ name, node: n.id, nodeName: n.name }))),
         supportsAdaptive: true,
         checks: checks.settings,
         jobs: [...jobs.values()].map(({ child, ...job }) => job),
         interrupted: [...interrupted],
-        plans: [...plans].map(([key, p]) => ({
-          ...p.config,
-          status: jobs.has(key) ? "recording" : p.status,
-        })),
+        plans: allPlans(db).map((config) => {
+          const local = plans.get(config.name);
+          const own = config.owner === node.id;
+          const remote = reports.get(config.owner)?.plans?.find((p) => p.name === config.name)?.status;
+          return {
+            ...config,
+            ...(local ? { lastCheck: local.config.lastCheck } : {}),
+            ownerName: load.get(config.owner)?.name ?? null,
+            status: own ? (jobs.has(config.name) ? "recording" : local?.status ?? "waiting")
+              : config.owner ? remote ?? "elsewhere" : "assigning",
+          };
+        }),
       };
+    }
     if (stopping) return { error: "Bộ ghi đang dừng" };
     if (command === "checkSaved") {
       const names = Array.isArray(data?.names)
@@ -312,60 +532,108 @@ async function runManager() {
     }
     if (command === "stop") {
       const job = [...jobs.values()].find((j) => j.id === data);
-      if (!job) return { error: "Phiên đã kết thúc" };
-      remove(job.name.toLowerCase());
-      stop(job);
+      if (job) {
+        remove(job.name.toLowerCase());
+        stop(job);
+        return {};
+      }
+      // A recording on another machine, stopped through the primary.
+      const remote = typeof data === "object" ? data : null;
+      if (!remote?.node || !remote.name) return { error: "Phiên đã kết thúc" };
+      const key = remote.name.toLowerCase();
+      const row = planRow(key);
+      if (row) change("plan", key, "delete", { owner: row.owner });
+      if (hub) hub.send(remote.node, { type: "stop", name: key });
+      else if (client?.online) await client.request("/sync/command", { method: "POST", body: { node: remote.node, command: { type: "stop", name: key } } });
+      else return { error: "Mất kết nối máy chính" };
       return {};
     }
     if (command === "cancel") {
-      remove(data.toLowerCase());
+      const key = data.toLowerCase();
+      if (plans.has(key)) remove(key);
+      else {
+        const row = planRow(key);
+        if (row) change("plan", key, "delete", { owner: row.owner });
+      }
+      return {};
+    }
+    if (command === "transfer") {
+      const key = data.name.toLowerCase();
+      const row = planRow(key);
+      if (!row) return { error: "Kênh không còn lịch" };
+      if (row.owner === data.to) return {};
+      const target = machines().get(data.to);
+      if (!target) return { error: "Không tìm thấy máy" };
+      if (!target.video && !["none", "audio"].includes(row.quality)) return { error: `${target.name} không ghi video.` };
+      change("plan", key, "transfer", { from: row.owner, to: data.to, home: true });
+      reload();
       return {};
     }
     if (command === "updateAuto") {
       const key = data.name.toLowerCase();
       if (jobs.has(key)) return { error: "Kênh này đang được ghi" };
       const plan = plans.get(key);
-      if (plan?.config.mode !== "auto" || data.mode !== "auto")
+      const row = planRow(key);
+      if ((plan ? plan.config.mode : row?.mode) !== "auto" || data.mode !== "auto")
         return { error: "Kênh không còn bật tự ghi" };
-      const previous = plan.config;
       const { quality, interval, previewMinutes, end, adaptive } = data;
-      plan.config = { ...previous, quality, interval, previewMinutes, end, adaptive };
       try {
-        save();
-      } catch {
-        plan.config = previous;
-        throw Error("Không lưu được cấu hình tự ghi");
+        change("plan", key, "set", { quality, interval, previewMinutes, end, adaptive, owner: row?.owner ?? node.id });
+      } catch (error) {
+        throw Error(error.rows ? error.message : "Không lưu được cấu hình tự ghi");
       }
+      if (plan) plan.config = { ...plan.config, quality, interval, previewMinutes, end, adaptive };
       return {};
     }
     if (command !== "start") throw Error("Lệnh không hợp lệ");
     const key = data.name.toLowerCase();
-    if (plans.has(key)) return { error: "Kênh này đã có lịch" };
-    if (jobs.has(key) && data.mode === "now") return { error: "Kênh này đang được ghi" };
-    if (data.mode === "now") return record(data);
-    // Only a newly enabled auto plan bypasses the shared queue.
-    if (data.mode === "auto") data.lastCheck = Date.now();
-    add(data);
-    try {
-      save();
-    } catch {
-      plans.delete(key);
-      throw Error("Không lưu được lịch ghi");
+    // node: a machine picked on the web, "auto" (or nothing) to choose by load.
+    const wanted = data.node && data.node !== "auto" ? data.node : null;
+    if (wanted && !machines().has(wanted) && wanted !== node.id) return { error: "Không tìm thấy máy" };
+    const { node: _, ...config } = data;
+    if (planRow(key) || plans.has(key)) return { error: "Kênh này đã có lịch" };
+    if (config.mode === "now") {
+      if (jobs.has(key)) return { error: "Kênh này đang được ghi" };
+      if (hub) {
+        const to = wanted ?? hub.choose(config) ?? node.id;
+        if (to !== node.id) {
+          if (!hub.online(to)) return { error: "Máy đã chọn đang ngoại tuyến" };
+          hub.send(to, { type: "start", config: { ...config, disk: undefined, folder: undefined } });
+          return { node: to, nodeName: machines().get(to)?.name };
+        }
+      } else if (client?.online && wanted !== node.id) {
+        const { node: to } = await client.request("/sync/start", {
+          method: "POST", body: { config: { ...config, disk: undefined, folder: undefined }, node: wanted },
+        });
+        if (to !== node.id) return { node: to, nodeName: machines().get(to)?.name };
+      } else if (wanted && wanted !== node.id) return { error: "Mất kết nối máy chính" };
+      return record(config);
     }
-    if (data.mode === "auto" && !jobs.has(key)) {
-      checks.started(data.lastCheck);
+    // Only a newly enabled auto plan bypasses the shared queue.
+    if (config.mode === "auto") config.lastCheck = Date.now();
+    // Without a machine picked: the primary chooses; an offline secondary keeps it.
+    const owner = wanted ?? (hub ? hub.choose(config, { by: "plans" }) ?? node.id : client?.online ? "" : node.id);
+    let placed;
+    try {
+      placed = add(config, owner);
+    } catch (error) {
+      plans.delete(key);
+      throw Error(error.rows ? error.message : "Không lưu được lịch ghi");
+    }
+    if (placed === node.id && config.mode === "auto" && !jobs.has(key)) {
+      checks.started(config.lastCheck);
       void probe(key, plans.get(key));
     }
-    return {};
+    return placed === node.id ? {} : { node: placed || null, nodeName: machines().get(placed)?.name };
   }
   const server = createServer((client) => {
     client.on("error", () => client.destroy());
     const lines = createInterface({ input: client });
     lines.on("error", () => client.destroy());
-    lines.on("line", (line) => {
+    lines.on("line", async (line) => {
       try {
         const { command, data } = JSON.parse(line);
-        client.write(JSON.stringify(handle(command, data)) + "\n");
+        client.write(JSON.stringify(await handle(command, data)) + "\n");
       } catch (error) {
         client.write(JSON.stringify({ error: error.message }) + "\n");
       }
@@ -380,10 +648,25 @@ async function runManager() {
   }
   server.listen(socket);
   await once(server, "listening");
-  if (existsSync(file))
-    for (const config of JSON.parse(readFileSync(file, "utf8"))) add(config);
-  for (const { config } of plans.values())
-    if (config.lastCheck) checks.last = Math.max(checks.last, config.lastCheck);
+  let syncServer = null;
+  if (node.role === "primary") {
+    // The primary takes recordings too, so it has a row like every machine.
+    if (!ownRow())
+      db.transaction(() => db.run("INSERT INTO nodes (id, name, role, max_jobs, video, rev) VALUES (?, ?, 'primary', 4, 1, ?)",
+        node.id, node.name, bumpRev(db)));
+    hub = new Hub({
+      db, self: node,
+      local: { status, reload, command: runCommand, checkSaved: (names) => checkSaved(names) },
+    });
+    const port = Number(process.env.LIVE_RECORDER_SYNC_PORT) || node.syncPort || 7451;
+    syncServer = startSyncServer({ db, hub, ingester, port });
+    syncServer.on("error", (error) => console.error("Không mở được cổng đồng bộ " + port + ":", error.message));
+    syncServer.on("listening", () => console.log("Máy chính: cổng đồng bộ 127.0.0.1:" + port));
+  } else if (node.role === "secondary") {
+    client = new SyncClient({ db, events: ingester?.db, node, status, onChanges: reload, onCommand: runCommand }).start();
+  }
+  reload();
+  exportLegacy(db);
   // Catch up on sessions written while the recorder was off. The first run
   // reads every old session; batches yield so controls stay responsive.
   if (ingester)

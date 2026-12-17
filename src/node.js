@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { dataPath } from "./paths.js";
@@ -37,4 +37,14 @@ export function localNode(file = dataPath("node.json")) {
   const node = read(file);
   cache.set(file, node);
   return node;
+}
+
+// Only the node:* commands change the role, while the recorder is stopped.
+export function writeNode(node, file = dataPath("node.json")) {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = file + "." + process.pid + ".tmp";
+  writeFileSync(temp, JSON.stringify(node, null, 2) + "\n", { mode: 0o600 });
+  renameSync(temp, file);
+  cache.delete(file);
+  return localNode(file);
 }

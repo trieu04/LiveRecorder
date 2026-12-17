@@ -9,7 +9,9 @@ test("Cache chủ kênh dùng chung cho web và phiên ghi, hết hạn sau 7 ng
   t.after(() => rm(dir, { recursive: true, force: true }));
   const src = join(dir, "src");
   await mkdir(src);
-  for (const file of ["accounts.js", "participants.js", "paths.js"])
+  await mkdir(join(src, "db/migrations/state"), { recursive: true });
+  for (const file of ["accounts.js", "participants.js", "paths.js", "shared-state.js", "node.js", "system-events.js",
+    "db/state.js", "db/sqlite.js", "db/migrations/state/001-init.sql"])
     await copyFile(new URL("../../src/" + file, import.meta.url), join(src, file));
   await writeFile(join(src, "probe.js"), `
     export let requests = 0;
@@ -67,4 +69,35 @@ test("Cache chủ kênh dùng chung cho web và phiên ghi, hết hạn sau 7 ng
   assert.equal(images.downloads, 2);
   assert.equal(await readFile(avatarFile("may"), "utf8"), "https://example.org/3");
   assert.equal(await readFile(photo, "utf8"), "https://example.org/1");
+});
+
+test("Dùng tên và avatar máy khác vừa lấy, không hỏi lại TikTok", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lr-accounts-shared-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "src");
+  await mkdir(join(src, "db/migrations/state"), { recursive: true });
+  for (const file of ["accounts.js", "participants.js", "paths.js", "shared-state.js", "node.js", "system-events.js",
+    "db/state.js", "db/sqlite.js", "db/migrations/state/001-init.sql"])
+    await copyFile(new URL("../../src/" + file, import.meta.url), join(src, file));
+  await writeFile(join(src, "probe.js"), `export let requests = 0;
+    export async function accountProfile() { requests++; return { nickname: "từ TikTok" }; }`);
+  await writeFile(join(src, "image.js"), `export async function saveImage() { return false; }`);
+  const { createHash } = await import("node:crypto");
+  const photo = Buffer.from("jpeg của máy khác");
+  const sha = createHash("sha256").update(photo).digest("hex");
+  await mkdir(join(dir, ".recorder/blobs"), { recursive: true });
+  await writeFile(join(dir, ".recorder/blobs", sha), photo);
+  // The row as it arrives from the primary.
+  const { openState } = await import(join(src, "db/state.js"));
+  const db = openState(join(dir, ".recorder/state.sqlite"));
+  db.run("INSERT INTO meta (key, value) VALUES ('legacy_imported', '1')");
+  db.run("INSERT INTO accounts (name, display_name, avatar_sha, fetched_at, rev) VALUES ('shop', 'Tên chung', ?, ?, 3)", sha, Date.now() - 1000);
+  db.close();
+  const api = await import(join(src, "probe.js"));
+  const { account, avatarFile } = await import(join(src, "accounts.js"));
+  const result = await account("Shop");
+  assert.equal(result.displayName, "Tên chung");
+  assert.ok(result.avatar);
+  assert.equal(await readFile(avatarFile("shop"), "utf8"), "jpeg của máy khác");
+  assert.equal(api.requests, 0);
 });

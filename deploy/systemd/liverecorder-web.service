@@ -1,0 +1,16 @@
+# Web page on 127.0.0.1:7450. Open it through SSH:
+#   ssh -N -L 24750:127.0.0.1:7450 osv   then http://localhost:24750
+[Unit]
+Description=LiveRecorder web
+After=liverecorder-recorder.service
+
+[Service]
+WorkingDirectory=%h/LiveRecorder
+Environment=LIVE_RECORDER_HOME=%h/LiveRecorder
+Environment=PORT=7450
+ExecStart=/usr/bin/env node src/web.js
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

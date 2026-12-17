@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { home } from "./paths.js";
+import { dataPath, home } from "./paths.js";
 
 const config = join(home, "storage.local.json");
 export const local = join(home, "recordings");
@@ -143,6 +143,25 @@ export function indexSessions() {
         }
       } catch {}
     }
+  }
+  return map;
+}
+
+// Primary: sessions other machines sent, in .recorder/archive/<node>/<folder>.
+export function archiveSessions() {
+  const map = new Map();
+  const root = dataPath("archive");
+  let machines = [];
+  try {
+    machines = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return map;
+  }
+  for (const machine of machines) {
+    if (!machine.isDirectory()) continue;
+    for (const d of readdirSync(join(root, machine.name), { withFileTypes: true }))
+      if (d.isDirectory() && /^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/.test(d.name) && !map.has(d.name))
+        map.set(d.name, { dir: join(root, machine.name, d.name), disk: "archive", node: machine.name });
   }
   return map;
 }

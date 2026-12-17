@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { openState } from "../../src/db/state.js";
+import { useStateDb } from "../../src/shared-state.js";
 import { normalizeChannelNote, readChannelNotes, saveChannelNote } from "../../src/channel-notes.js";
 
 test("Normalize labels and notes", () => {
@@ -16,18 +15,20 @@ test("Normalize labels and notes", () => {
   assert.throws(() => normalizeChannelNote({ note: "x".repeat(2001) }), /2000/);
 });
 
-test("Save, update and clear a channel note", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "channel-notes-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = join(dir, "nested", "notes.json");
-  assert.deepEqual(readChannelNotes(file), {});
-  saveChannelNote("Shop.A", { tags: ["Bán hàng"], note: "Live tối" }, file);
-  saveChannelNote("other", { tags: [], note: "Ghi chú" }, file);
-  assert.deepEqual(readChannelNotes(file), {
+test("Save, update and clear a channel note", () => {
+  const db = openState(":memory:");
+  useStateDb(db);
+  assert.deepEqual({ ...readChannelNotes(db) }, {});
+  saveChannelNote("Shop.A", { tags: ["Bán hàng"], note: "Live tối" }, db);
+  saveChannelNote("other", { tags: [], note: "Ghi chú" }, db);
+  assert.deepEqual({ ...readChannelNotes(db) }, {
     "shop.a": { tags: ["Bán hàng"], note: "Live tối" },
     other: { tags: [], note: "Ghi chú" },
   });
-  saveChannelNote("shop.a", { tags: [], note: "" }, file);
-  assert.deepEqual(Object.keys(readChannelNotes(file)), ["other"]);
-  assert.throws(() => saveChannelNote("bad name", {}, file), /Tên kênh/);
+  saveChannelNote("shop.a", { tags: ["Bán hàng", "Game"], note: "Live tối" }, db);
+  saveChannelNote("shop.a", { tags: ["game"], note: "Live tối" }, db);
+  assert.deepEqual(readChannelNotes(db)["shop.a"].tags, ["game"]);
+  saveChannelNote("shop.a", { tags: [], note: "" }, db);
+  assert.deepEqual(Object.keys(readChannelNotes(db)), ["other"]);
+  assert.throws(() => saveChannelNote("bad name", {}, db), /Tên kênh/);
 });

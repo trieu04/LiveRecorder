@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { saveImage } from "./image.js";
 import { avatarUrl } from "./participants.js";
 import { dataPath } from "./paths.js";
+import { change, stateDb } from "./shared-state.js";
 
 const week = 7 * 24 * 60 * 60 * 1000;
 const retry = 15 * 60 * 1000;
@@ -17,6 +19,37 @@ function directory(user) {
 
 export function avatarFile(user) {
   return join(directory(user), "avatar.jpg");
+}
+
+const blobFile = (sha) => dataPath("blobs", sha);
+
+// Another machine may have looked the account up recently; its answer is in
+// state.accounts with the photo stored by hash. Using it saves a request.
+function sharedAccount(user) {
+  try {
+    return stateDb().get("SELECT * FROM accounts WHERE name = ?", user);
+  } catch {
+    return null;
+  }
+}
+
+async function publish(user, displayName, photo, fetchedAt) {
+  try {
+    let sha;
+    if (photo) {
+      const data = await readFile(photo);
+      sha = createHash("sha256").update(data).digest("hex");
+      if (!existsSync(blobFile(sha))) {
+        await mkdir(dataPath("blobs"), { recursive: true, mode: 0o700 });
+        const temp = blobFile(sha) + "." + randomUUID();
+        await writeFile(temp, data, { mode: 0o600 });
+        await rename(temp, blobFile(sha));
+      }
+    }
+    change("account", user, "set", { display_name: displayName ?? null, avatar_sha: sha ?? null, fetched_at: fetchedAt });
+  } catch {
+    // Sharing is a convenience; the local cache already has the answer.
+  }
 }
 
 async function lookup(user) {
@@ -34,7 +67,23 @@ async function resolveProfile(user, owner, signal) {
   const now = Date.now();
   let { displayName, updatedAt, expiresAt = 0 } = cached ?? {};
   const freshPhoto = version && version + week > now;
-  if (owner || expiresAt <= now || (cached?.hasAvatar && !version)) {
+  const shared = !owner && sharedAccount(user);
+  if (shared && shared.fetched_at > (updatedAt ?? 0) && shared.fetched_at + week > now &&
+      (expiresAt <= now || (cached?.hasAvatar && !version))) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (shared.avatar_sha && existsSync(blobFile(shared.avatar_sha))) {
+      const temp = join(dir, randomUUID() + ".jpg");
+      await copyFile(blobFile(shared.avatar_sha), temp);
+      await rename(temp, photo);
+      version = (await stat(photo)).mtimeMs;
+    }
+    displayName = shared.display_name ?? displayName;
+    updatedAt = shared.fetched_at;
+    expiresAt = shared.fetched_at + week;
+    const path = join(dir, randomUUID() + ".json");
+    await writeFile(path, JSON.stringify({ displayName, updatedAt, expiresAt, hasAvatar: !!version }), { mode: 0o600 });
+    await rename(path, file);
+  } else if (owner || expiresAt <= now || (cached?.hasAvatar && !version)) {
     const profile = owner ?? await lookup(user).catch(() => null);
     const name = profile?.nickname?.trim();
     const url = avatarUrl(profile ?? {});
@@ -66,6 +115,7 @@ async function resolveProfile(user, owner, signal) {
     const path = join(dir, temp + ".json");
     await writeFile(path, JSON.stringify({ displayName, updatedAt, expiresAt, hasAvatar: !!version }), { mode: 0o600 });
     await rename(path, file);
+    if (name) await publish(user, displayName, version ? photo : null, now);
   }
   return {
     displayName, updatedAt, expiresAt,

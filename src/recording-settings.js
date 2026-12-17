@@ -1,9 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { parseInterval, parseQuality } from "./media.js";
 import { parsePreviewMinutes } from "./previews.js";
-import { dataDir, dataPath } from "./paths.js";
-
-const file = dataPath("recording-settings.json");
+import { change, exportLegacy, stateDb } from "./shared-state.js";
+import { channelSettings, localSetting, namePattern, setLocalSetting } from "./db/state.js";
 
 function normalize(input, defaults = false) {
   if (typeof input?.quality !== "string") throw Error("Thiếu chế độ ghi.");
@@ -22,32 +20,29 @@ function normalize(input, defaults = false) {
   return config;
 }
 
-export function readRecordingSettings() {
-  if (!existsSync(file)) return { defaults: null, channels: {} };
-  return JSON.parse(readFileSync(file, "utf8"));
+// Defaults belong to this machine; per-channel settings are shared.
+export function readRecordingSettings(db = stateDb()) {
+  return { defaults: localSetting(db, "defaults") ?? null, channels: channelSettings(db) };
 }
 
 // Only persist reusable options. A new job always gets fresh timing and storage.
-export function saveRecordingSettings({ defaults, channels = {} }, missingOnly = false) {
-  const settings = readRecordingSettings();
-  settings.channels = Object.assign(Object.create(null), settings.channels);
-  let changed = false;
-  if (defaults && (!missingOnly || !settings.defaults)) {
-    settings.defaults = normalize(defaults, true);
-    changed = true;
-  }
-  for (const [name, value] of Object.entries(channels)) {
-    if (!/^\w[\w.]{0,63}$/.test(name)) throw Error("Tên kênh không hợp lệ.");
-    const key = name.toLowerCase();
-    if (missingOnly && Object.hasOwn(settings.channels, key)) continue;
-    settings.channels[key] = normalize(value);
-    changed = true;
-  }
-  if (changed) {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const temp = file + "." + process.pid + ".tmp";
-    writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
-    renameSync(temp, file);
-  }
+export function saveRecordingSettings({ defaults, channels = {} }, missingOnly = false, db = stateDb()) {
+  const settings = readRecordingSettings(db);
+  db.transaction(() => {
+    if (defaults && (!missingOnly || !settings.defaults)) {
+      settings.defaults = normalize(defaults, true);
+      setLocalSetting(db, "defaults", settings.defaults);
+    }
+    for (const [name, value] of Object.entries(channels)) {
+      if (!namePattern.test(name)) throw Error("Tên kênh không hợp lệ.");
+      const key = name.toLowerCase();
+      if (missingOnly && Object.hasOwn(settings.channels, key)) continue;
+      const config = normalize(value);
+      if (JSON.stringify(config) === JSON.stringify(settings.channels[key])) continue;
+      change("setting", key, "set", config, { db });
+      settings.channels[key] = config;
+    }
+  });
+  exportLegacy(db);
   return settings;
 }

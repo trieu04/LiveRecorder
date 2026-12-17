@@ -51,7 +51,7 @@ try {
     cwd: root, env: { ...process.env, LIVE_RECORDER_DIR: first }, timeout: 20000,
   });
   const parts = [first];
-  child.on("message", ({ part }) => parts.push(join(root, part)));
+  child.on("message", ({ part }) => part && parts.push(join(root, part)));
   assert.equal((await once(child, "exit"))[0], 0);
   assert.deepEqual(requests, ["/full", "/hd"]);
   assert.equal(parts.length, 2);

@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dataDir, dataPath } from "./paths.js";
+import { exportLegacy, stateDb } from "./shared-state.js";
+import { localSetting, setLocalSetting } from "./db/state.js";
 
-const settingsFile = dataPath("checks.json");
 export const defaults = { minutes: 5, gapSeconds: 60, jitterSeconds: 2 };
 
 export function checkSettings({ minutes, gapSeconds, jitterSeconds }) {
@@ -14,18 +13,15 @@ export function checkSettings({ minutes, gapSeconds, jitterSeconds }) {
   return { minutes, gapSeconds, jitterSeconds };
 }
 
-export function readChecks() {
-  return existsSync(settingsFile)
-    ? checkSettings(JSON.parse(readFileSync(settingsFile, "utf8")))
-    : defaults;
+export function readChecks(db = stateDb()) {
+  const saved = localSetting(db, "checks");
+  return saved ? checkSettings(saved) : defaults;
 }
 
-export function saveChecks(data) {
+export function saveChecks(data, db = stateDb()) {
   const settings = checkSettings(data);
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const temp = settingsFile + "." + process.pid + ".tmp";
-  writeFileSync(temp, JSON.stringify(settings), { mode: 0o600 });
-  renameSync(temp, settingsFile);
+  setLocalSetting(db, "checks", settings);
+  exportLegacy(db);
   return settings;
 }
 

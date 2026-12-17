@@ -1,22 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { readSavedChannels, updateSavedChannels } from "../../src/saved-channels.js";
+import { openState } from "../../src/db/state.js";
+import { readPinnedChannels, readSavedChannels, updatePinnedChannels, updateSavedChannels } from "../../src/saved-channels.js";
+import { useStateDb } from "../../src/shared-state.js";
 
-test("kênh đã lưu nằm ở máy chủ, không trùng và không phân biệt hoa thường", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "saved-"));
-  const file = join(dir, "saved-channels.json");
-  try {
-    assert.equal(readSavedChannels(file), null);
-    assert.deepEqual(updateSavedChannels({ add: ["Shop.A", "b", "shop.a"] }, file), ["shop.a", "b"]);
-    assert.deepEqual(updateSavedChannels({ remove: ["B"] }, file), ["shop.a"]);
-    assert.deepEqual(readSavedChannels(file), ["shop.a"]);
-    assert.throws(() => updateSavedChannels({ add: ["bad name"] }, file), /Tên kênh/);
-    assert.throws(() => updateSavedChannels({ add: "a" }, file), /không hợp lệ/);
-    assert.deepEqual(readSavedChannels(file), ["shop.a"]);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+
+test("kênh đã lưu nằm ở máy chủ, không trùng và không phân biệt hoa thường", () => {
+  const db = openState(":memory:");
+  useStateDb(db);
+  assert.equal(readSavedChannels(db), null);
+  assert.deepEqual(updateSavedChannels({ add: ["Shop.A", "b", "shop.a"] }, db), ["shop.a", "b"]);
+  assert.deepEqual(updateSavedChannels({ remove: ["B"] }, db), ["shop.a"]);
+  assert.deepEqual(readSavedChannels(db), ["shop.a"]);
+  assert.throws(() => updateSavedChannels({ add: ["bad name"] }, db), /Tên kênh/);
+  assert.throws(() => updateSavedChannels({ add: "a" }, db), /không hợp lệ/);
+  assert.deepEqual(readSavedChannels(db), ["shop.a"]);
+  assert.deepEqual(updateSavedChannels({ add: ["b"] }, db), ["shop.a", "b"]);
+});
+
+test("ghim kênh dùng chung, giữ thứ tự ghim", () => {
+  const db = openState(":memory:");
+  useStateDb(db);
+  assert.deepEqual(readPinnedChannels(db), []);
+  assert.deepEqual(updatePinnedChannels({ add: ["Zed", "alpha"] }, db), ["zed", "alpha"]);
+  assert.deepEqual(updatePinnedChannels({ remove: ["zed"] }, db), ["alpha"]);
+  assert.throws(() => updatePinnedChannels({ add: ["../x"] }, db), /Tên kênh/);
 });

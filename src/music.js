@@ -15,6 +15,8 @@ export function parseStart(value) {
 }
 
 async function identify(wav) {
+  // ShazamKit exists only on macOS; Linux machines leave music to the Mac.
+  if (process.platform !== "darwin") throw Error("Tìm nhạc chỉ chạy trên macOS (ShazamKit).");
   try {
     const { stdout } = await run(helper, [wav], { timeout: 25000 });
     return JSON.parse(stdout);

@@ -105,6 +105,13 @@
           </div>
         </form>
       </article>
+      <article id="nodesArticle" hidden>
+        <h2><i data-lucide="server"></i>Máy ghi</h2>
+        <p id="syncState" role="status"></p>
+        <div id="nodeList"></div>
+        <h3>Nhật ký vận hành gần đây</h3>
+        <ul id="systemLog"></ul>
+      </article>
       <article>
         <h2><i data-lucide="hard-drive"></i>Lưu trữ</h2>
         <p>Đổi nơi lưu cho phiên và lịch mới. Bản ghi cũ giữ nguyên vị trí.</p>
@@ -619,6 +626,11 @@
             </div>
           </div>
         </fieldset>
+        <div id="nodeField" hidden>
+          <label for="recordNode">Máy ghi</label>
+          <select id="recordNode"></select>
+          <small id="nodeHint">Tự chọn: máy còn nhiều chỗ nhất so với số phiên tối đa.</small>
+        </div>
         <div id="err" role="alert"></div>
       </div>
       <footer>

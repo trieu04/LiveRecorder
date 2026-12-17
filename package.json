@@ -6,6 +6,12 @@
     "start": "node src/record.js",
     "recorder": "node src/manager.js",
     "db:rebuild": "node src/db/rebuild.js",
+    "interactions:pack": "node src/pack-interactions.js",
+    "node:invite": "node src/node-admin.js invite",
+    "node:join": "node src/node-admin.js join",
+    "node:list": "node src/node-admin.js list",
+    "node:set": "node src/node-admin.js set",
+    "node:revoke": "node src/node-admin.js revoke",
     "test": "node --test",
     "web": "node src/web.js",
     "build:shazam": "sh native/build.sh"

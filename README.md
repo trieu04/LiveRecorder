@@ -40,6 +40,30 @@ Chạy các lệnh từ thư mục gốc của dự án. Bản ghi mặc định
 
 Recorder chép sự kiện của mọi phiên vào `.recorder/events.sqlite` (SQLite có sẵn trong Node 24). Lần đầu chạy, recorder nạp toàn bộ phiên cũ. Sau đó nó nạp phiên đang ghi mỗi 10 giây. JSONL vẫn là dữ liệu gốc. `pnpm db:rebuild` xóa và dựng lại database từ JSONL khi recorder đang tắt. Không đặt `.recorder/` trên ổ exFAT.
 
+Khi phiên kết thúc, recorder nén `interactions.jsonl` thành `interactions.jsonl.zst` (zstd, còn khoảng 1/35). Trang web vẫn cho tải tệp này dưới tên `interactions.jsonl` và tự giải nén khi tải. `pnpm interactions:pack` nén các phiên cũ. Lệnh bỏ qua phiên đang ghi và phiên có thay đổi trong 10 phút gần nhất.
+
+Kênh đã lưu, ghim, nhãn, ghi chú, cấu hình từng kênh, lịch ghi và tên, avatar kênh nằm trong `.recorder/state.sqlite`. Lần đầu chạy, LiveRecorder nhập các tệp JSON cũ (`saved-channels.json`, `channel-notes.json`, `recording-settings.json`, `checks.json`, `plans.json`). Sau đó các tệp này vẫn được ghi lại sau mỗi thay đổi, để quay về bản cũ không mất dữ liệu. Ghim kênh không còn lưu trong trình duyệt: lần mở trang đầu tiên chuyển ghim cũ lên máy chủ. Sự kiện vận hành (kiểm tra LIVE, bắt đầu và kết thúc ghi, chuyển lịch, lỗi) ghi vào `.recorder/system-events.jsonl`.
+
+## Nhiều máy
+
+Một máy chính (ví dụ `osv`) và các máy phụ cùng nhận việc ghi và kiểm tra LIVE, chia theo sức chứa từng máy. Máy phụ vẫn ghi, đặt lịch, sửa dữ liệu và xem thống kê khi mất kết nối, rồi gửi phần thay đổi lên khi nối lại. Chi tiết thiết kế ở `docs/database-design.md`.
+
+1. Trên máy chính, dừng bộ ghi rồi chạy `pnpm node:invite "Mac mini" --self osv`. Máy đang chạy một mình sẽ thành máy chính. Lệnh in token cho máy phụ, token chỉ hiện một lần.
+2. Trên máy phụ, mở SSH tunnel tới cổng đồng bộ: `ssh -N -L 7451:127.0.0.1:7451 osv`. Bản tự khởi động lại: `deploy/launchd/` cho Mac, `deploy/systemd/liverecorder-tunnel.service` cho Linux.
+3. Trên máy phụ, dừng bộ ghi rồi chạy `pnpm node:join http://127.0.0.1:7451 <token>`. Kênh, nhãn, ghi chú, lịch và mọi phiên đã ghi của máy phụ sẽ được gửi lên máy chính.
+4. Chạy lại bộ ghi trên cả hai máy. Trang Cài đặt có bảng "Máy ghi": số phiên đang ghi trên số phiên tối đa, số lịch, và nút sửa số phiên tối đa và quyền ghi video (chỉ sửa trên máy chính, hoặc `pnpm node:set "Mac mini" max_jobs=5 video=1`).
+
+Khi chạy nhiều máy:
+
+- Ghi ngay và tạo lịch có ô "Máy ghi". "Tự chọn theo tải" chọn máy còn nhiều chỗ nhất. Mỗi lịch có ô chuyển máy. Chuyển bằng tay thì máy mới thành máy nhà của lịch.
+- Máy giữ lịch đã ghi đủ số phiên tối đa mà kênh LIVE thì lịch chuyển sang máy còn chỗ, máy đó ghi ngay. Máy giữ lịch ngoại tuyến 5 phút thì máy chính chuyển lịch đi. Máy nhà trực tuyến lại và còn chỗ thì lịch về nhà.
+- Vòng kiểm tra kênh đã lưu do máy chính chia đều cho các máy trực tuyến. Máy kiểm tra lỗi 3 lần liên tiếp thì được nghỉ 30 phút.
+- Trang web máy chính hiện cả phiên của máy phụ (nhật ký, thống kê, ảnh bìa, không có video). Xóa phiên trên máy phụ thì bản sao trên máy chính cũng bị xóa.
+- Máy chính sao lưu `state.sqlite` mỗi ngày vào `.recorder/backups/`, giữ 7 bản. `pnpm db:rebuild` trên máy chính dựng lại `events.sqlite` từ phiên của chính nó và `.recorder/archive/`.
+- `pnpm node:list` liệt kê các máy. `pnpm node:revoke <tên>` thu hồi token của một máy, lịch của máy đó chuyển sang máy khác.
+
+Trên Linux, recorder và web chạy bằng systemd (`deploy/systemd/`). Linux không có ShazamKit, nên tìm nhạc chỉ chạy trên Mac. Web mọi máy chỉ nghe `127.0.0.1`. Mở web máy chính qua SSH, ví dụ `ssh -N -L 24750:127.0.0.1:7450 osv` rồi vào `http://localhost:24750`.
+
 ## Giao diện web
 
 Mở hai terminal trong thư mục dự án. Có thể chạy hai lệnh theo bất kỳ thứ tự nào.
@@ -166,7 +190,7 @@ Danh sách tương tác và hồ sơ tải ảnh đại diện từ URL HTTPS do
 | Tệp | Nội dung |
 |---|---|
 | events.jsonl | Nhật ký gọn dùng cho giao diện. Có ID người gửi, vai trò, nội dung chat, câu hỏi, lượt tim, quà, lượt chia sẻ và các trường có sẵn theo loại sự kiện |
-| interactions.jsonl | Mỗi dòng là một thông điệp tương tác đã giải mã kèm dữ liệu người dùng, avatar dưới dạng URL, huy hiệu, người nhận quà và dữ liệu liên quan nếu có. Bỏ các trường xác thực như signature, cookie và token. Dùng sequence để đối chiếu nhật ký gọn cùng phiên |
+| interactions.jsonl(.zst) | Mỗi dòng là một thông điệp tương tác đã giải mã kèm dữ liệu người dùng, avatar dưới dạng URL, huy hiệu, người nhận quà và dữ liệu liên quan nếu có. Bỏ các trường xác thực như signature, cookie và token. Dùng sequence để đối chiếu nhật ký gọn cùng phiên |
 | participants.json | Tổng hợp khi kết thúc phiên theo ID TikTok, dùng Sec UID hoặc tên tài khoản nếu thiếu ID. Có thời gian đầu và cuối, số sự kiện từng loại, tổng lượt tim quan sát được và thông tin hồ sơ đã nhận |
 
 Dữ liệu tùy từng thông điệp. Giá trị mặc định của giao thức có thể là 0, false hoặc chuỗi trống. Vai trò hiển thị là vai trò từng quan sát được trong phiên. Không ghép chỉ theo biệt danh. Số sự kiện quà không đồng nghĩa số món quà vì combo có thể có nhiều cập nhật. Mã định danh lớn lưu dưới dạng chuỗi. Trường sourceAt lấy từ thời điểm tạo tin phía TikTok khi có, còn at là thời điểm nhận. Hai mốc có thể khác nhau nếu máy chủ gửi lại tin cũ.

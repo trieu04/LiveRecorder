@@ -6,6 +6,7 @@ import { AdaptiveQuality } from "./adaptive.js";
 import { basename, dirname, join } from "node:path";
 import { recordingRoot } from "./storage.js";
 import { journal, analyze, types } from "./analysis.js";
+import { compressInteractions } from "./interactions.js";
 
 import { roomImages, prepare, parseInterval, firstFrameArgs, parseQuality, adaptiveSources, selectSource } from "./media.js";
 import { parsePreviewMinutes, watchPreviews } from "./previews.js";
@@ -81,8 +82,15 @@ async function finish(reason, failed = false) {
   if (!missing && !dataOnly && !audioOnly) await (mediaTask ?? startMedia());
   await Promise.all(saving);
   await analyze(dir); // summary.json holds the stats; keep the console quiet.
+  await pack(dir);
   if (missing) console.error("Chưa ghi được phiên LIVE.");
   process.exit(failed || missing || disconnected ? 1 : 0);
+}
+// The interaction archive is only appended while recording, so pack it once
+// the folder is finished. Failure keeps the plain file readable.
+function pack(folder) {
+  return compressInteractions(folder).catch((error) =>
+    console.warn("Không nén được interactions.jsonl:", error.message));
 }
 function startMedia(current = part, journalLog = log) {
   return prepare(dir, interval, () => current.writing).catch((err) => {
@@ -176,7 +184,7 @@ function rotate(reason) {
   log("stop", { reason });
   const media = mediaTask ?? (statSync(output, { throwIfNoEntry: false })?.size
     ? startMedia() : Promise.resolve());
-  const task = media.then(() => analyze(previous))
+  const task = media.then(() => analyze(previous)).then(() => pack(previous))
     .catch(() => console.warn("Không tổng kết được đoạn ghi trước."))
     .finally(() => saving.delete(task));
   saving.add(task);
@@ -236,8 +244,10 @@ function capture(url) {
     clearTimeout(force);
     clearInterval(watchdog);
     if (stopping) return;
+    if (code !== 0) process.send?.({ system: { type: "ffmpegExit", data: { code } } });
     if (!adaptive) return finish("ffmpeg exit " + code, code !== 0);
     change ??= adaptive.retry();
+    process.send?.({ system: { type: "qualityChange", data: { change } } });
     if (change === "exhausted") return finish("adaptiveFailed", true);
     restart = setTimeout(() => {
       try {

@@ -1,0 +1,23 @@
+# Recorder (and, on the primary, the sync server on 127.0.0.1:7451).
+# User unit: copy to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now liverecorder-recorder
+#   loginctl enable-linger $USER     # keep running after logout
+[Unit]
+Description=LiveRecorder recorder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/LiveRecorder
+# Data folder (.recorder/, recordings/). Must be on a journaling file system.
+Environment=LIVE_RECORDER_HOME=%h/LiveRecorder
+ExecStart=/usr/bin/env node src/manager.js
+# SIGINT lets every recording finish its files before exiting.
+KillSignal=SIGINT
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1159,7 +1159,12 @@ const labels = {
   saved: "Đã lưu",
   partial: "Gián đoạn",
   failed: "Ghi thất bại",
+  remote: "Đang ghi trên máy khác",
 };
+// Several machines share the work once a primary has secondaries.
+const multiNode = () => (state.nodes?.length ?? 0) > 1;
+const nodeById = (id) => state.nodes?.find((n) => n.id === id);
+const nodeLoad = (n) => `${n.jobs}/${n.maxJobs ?? "∞"}`;
 const storageSize = (s) => s.totalSize ?? s.size;
 const bytes = (n) =>
   n >= 1073741824
@@ -1629,11 +1634,12 @@ function historyHTML(s) {
       <div class="facts">${icon("layers-3")}${type} ${icon("users")}Đỉnh ${fmt(s.viewers)}
         <small>${bytes(storageSize(s))}</small></div>
       ${s.roomId ? `<small class="roomNumber">Phòng ${esc(s.roomId)}</small>` : ""}
+      ${s.nodeName ? `<small class="nodeName">${icon("server")}Ghi trên ${esc(s.nodeName)}</small>` : ""}
       ${joined ? `<small>Đã nối ${recordings.length} lần ghi</small>
         <div class="ribbon">${recordings.map((r, i) => `<i style="flex:${r.playMs || r.ms || 1}" title="Lần ${i + 1} · ${time(r.playMs || r.ms)}"></i>`).join("")}</div>` : ""}
     </div>
     <div class="cardActions"><button class="replay" data-open="${s.id}">${icon("play")}${title}</button>
-      <button class="trash" data-remove="${s.id}" aria-label="Xóa phiên @${user}">${icon("trash-2")}</button></div>
+      ${s.disk === "archive" ? "" : `<button class="trash" data-remove="${s.id}" aria-label="Xóa phiên @${user}">${icon("trash-2")}</button>`}</div>
   </article>`;
 }
 function channelSet(storageKey) {
@@ -1646,7 +1652,7 @@ function channelSet(storageKey) {
   }
 }
 const savedChannels = () => new Set(state.savedChannels ?? []);
-const pinnedChannels = () => channelSet("pinnedChannels");
+const pinnedChannels = () => new Set(state.pinnedChannels ?? []);
 
 function channelOrder(...groups) {
   return [...new Set(groups.flatMap((group) => [...group]))];
@@ -1658,17 +1664,41 @@ function pinButton(user, pinned) {
     title="${label}" aria-label="${label} @${user}" aria-pressed="${pinned}">${icon("pin")}</button>`;
 }
 
-function togglePin(user, container) {
-  const pins = pinnedChannels();
-  if (!pins.delete(user)) pins.add(user);
-  try {
-    localStorage.setItem("pinnedChannels", JSON.stringify([...pins]));
-  } catch {
-    $("warning").textContent = "Không thể lưu trạng thái ghim trên trình duyệt này.";
-    return;
-  }
+// Pins are shared by every browser and machine. The page changes at once and
+// a failed save is undone; polls during a save keep the local list.
+let pinPending = 0;
+async function togglePin(user, container) {
+  const pinned = pinnedChannels().has(user);
+  const change = pinned ? { remove: [user] } : { add: [user] };
+  const apply = (on) => {
+    const next = pinnedChannels();
+    if (on) next.add(user);
+    else next.delete(user);
+    state.pinnedChannels = [...next];
+  };
+  apply(!pinned);
   library();
   container.querySelector(`[data-pin="${user}"]`)?.focus();
+  pinPending++;
+  try {
+    const { pinnedChannels: list } = await api("/pinned-channels", true, change);
+    if (pinPending === 1) state.pinnedChannels = list;
+  } catch (err) {
+    apply(pinned);
+    $("warning").textContent = err.message || "Không lưu được kênh ghim.";
+    library();
+  } finally {
+    pinPending--;
+  }
+}
+// One-time move of the pins kept by earlier builds in this browser.
+let pinImport;
+async function importPins() {
+  const legacy = channelSet("pinnedChannels");
+  if (!legacy.size) return null;
+  const { pinnedChannels: list } = await api("/pinned-channels", true, { add: [...legacy] });
+  localStorage.removeItem("pinnedChannels");
+  return list;
 }
 // The page changes at once; a failed save is undone. Polls that overlap a
 // save keep the local list, since their answer may predate it.
@@ -1993,7 +2023,7 @@ addEventListener("scroll", placeLabels, { passive: true });
 const pendingActions = new Map();
 const channelErrors = new Map();
 function channelHTML(item) {
-  const { id: key, session, recording, plan, pinned, count, pending, error, note, saved } = item;
+  const { id: key, session, recording, plan, pinned, count, pending, error, note, saved, remote } = item;
   const auto = plan?.mode === "auto";
   const disabled = pending || state.recorderOnline === false ? "disabled" : "";
   const configure = recording ? "Xem cấu hình ghi" : auto ? "Cấu hình tự ghi" : "Cấu hình ghi";
@@ -2020,6 +2050,11 @@ function channelHTML(item) {
     line("camera", capture),
   ];
   if (plan?.end) config.push(line("flag", "Đến " + localTime(plan.end)));
+  if (plan && multiNode()) {
+    const home = plan.home !== plan.owner ? nodeById(plan.home)?.name : "";
+    config.push(line("server", plan.ownerName ? "Máy " + esc(plan.ownerName) : "Đang chọn máy",
+      home ? "Máy nhà: " + home + ". Lịch sẽ về máy nhà khi máy đó trực tuyến và còn chỗ." : "Máy giữ lịch"));
+  }
   config.push(`<a class="metaItem tiktokLink" href="https://www.tiktok.com/@${encodeURIComponent(key)}"
     target="_blank" rel="noopener noreferrer" title="Mở trang TikTok của @${key}">${icon("external-link")}<span>tiktok.com/@${esc(key)}</span></a>`);
   // Changing state: live numbers, waiting status and history.
@@ -2038,9 +2073,12 @@ function channelHTML(item) {
       const statusText = !auto && plan.start > Date.now()
         ? "Chờ đến giờ"
         : plan.status === "retry" ? "Chờ lượt thử lại"
+        : plan.status === "full" ? "Máy đã đủ phiên"
+        : plan.status === "assigning" ? "Đang chọn máy"
         : plan.status === "checking" ? "Đang kiểm tra LIVE" : "Chờ LIVE";
       activity.push(line("clock-3", statusText, "", " strong"));
     }
+    if (remote) activity.push(line("server", "Đang ghi trên " + esc(remote.nodeName), "", " strong"));
     activity.push(session?.started
       ? line("history", "Gần nhất " + localTime(session.started), stamp(session))
       : line("history", "Chưa có phiên"));
@@ -2055,8 +2093,17 @@ function channelHTML(item) {
   if (recording) {
     actions.push(`<button class="end" data-stop="${session.id}" ${session.status === "saving" ? "disabled" : ""}>${icon("square")}Dừng</button>`);
   }
+  if (remote && !recording)
+    actions.push(`<button class="end" data-stop-node="${remote.node}" data-stop-name="${key}" aria-label="Dừng ghi @${key} trên ${attr(remote.nodeName)}" ${disabled}>${icon("square")}Dừng</button>`);
   if (plan) {
     actions.push(`<button data-cancel="${key}" aria-label="${cancel} @${key}" ${disabled}>${pending ? "Đang xử lý…" : cancel}</button>`);
+    if (multiNode() && plan.owner)
+      actions.push(`<select class="moveNode" data-move="${key}" aria-label="Chuyển lịch @${key} sang máy khác" ${disabled}>
+        ${state.nodes.map((n) => `<option value="${n.id}" ${n.id === plan.owner ? "selected" : ""} ${!n.online && n.id !== plan.owner ? "disabled" : ""}>
+          ${n.id === plan.owner ? "Máy " : "Chuyển sang "}${esc(n.name)} · ${nodeLoad(n)}${n.online ? "" : " · ngoại tuyến"}</option>`).join("")}
+      </select>`);
+  } else if (remote) {
+    // Already being recorded by another machine.
   } else if (recording) {
     // Queue the next recording while this one runs.
     actions.push(`<button data-auto="${key}" aria-label="Tự động ghi @${key} lần LIVE sau" ${disabled}>${icon("repeat")}${pending === "auto" ? "Đang bật…" : "Tự động"}</button>
@@ -2150,6 +2197,7 @@ function renderFavorites(users) {
       recordingType: recordingType(session, recording ? null : plans.get(id)),
       id, recording, plan: plans.get(id), pinned: pins.has(id), saved: saved.has(id),
       count: users.get(id) || 0, note: noteOf(id), live: liveOf(id),
+      remote: recording ? null : state.remoteJobs?.find((j) => j.name === id),
       pending: pendingActions.get(id), error: channelErrors.get(id), session,
     };
   });
@@ -2332,6 +2380,19 @@ $("library").onclick = async (event) => {
   if (!button || button.disabled) return;
   const { configure, timer, cancel, auto, start, pin, labels, sessions, stats, save, forget, tag, open, stop } = button.dataset;
   if (stats) return showStats(stats);
+  if (button.dataset.stopNode) {
+    const machine = nodeById(button.dataset.stopNode)?.name ?? "máy khác";
+    if (!confirm(`Dừng ghi @${button.dataset.stopName} trên ${machine}?`)) return;
+    button.disabled = true;
+    try {
+      await api("/stop?" + new URLSearchParams({ node: button.dataset.stopNode, name: button.dataset.stopName }), true);
+      await refresh();
+    } catch (err) {
+      channelErrors.set(button.dataset.stopName, err.message);
+      library();
+    }
+    return;
+  }
   if (open) return selectSession(open);
   if (stop) return confirmStop(stop);
   if (pin) return togglePin(pin, $("favoriteGrid"));
@@ -2410,6 +2471,8 @@ $("library").onclick = async (event) => {
       : "/start?" + new URLSearchParams({ name: key, when: action, ...config });
     const result = await api(path, true);
     if (result.warning) channelErrors.set(key, result.warning);
+    if (result.node && result.node !== state.node?.id)
+      $("warning").textContent = `Đã giao @${key} cho máy ${result.nodeName ?? "khác"}.`;
     await refresh();
   } catch (err) {
     channelErrors.set(key, err.message);
@@ -2418,6 +2481,26 @@ $("library").onclick = async (event) => {
     library();
   }
 };
+// Moving a plan by hand also makes the new machine its home.
+$("library").addEventListener("change", async (event) => {
+  const select = event.target.closest("[data-move]");
+  if (!select) return;
+  const key = select.dataset.move;
+  const plan = state.plans?.find((p) => p.name === key);
+  if (!plan || select.value === plan.owner) return;
+  pendingActions.set(key, "move");
+  library();
+  try {
+    await api("/transfer?" + new URLSearchParams({ name: key, to: select.value }), true);
+    channelErrors.delete(key);
+    await refresh();
+  } catch (err) {
+    channelErrors.set(key, err.message);
+  } finally {
+    pendingActions.delete(key);
+    library();
+  }
+});
 window.addEventListener("storage", (event) => {
   if (["savedChannels", "pinnedChannels", null].includes(event.key)) library();
 });
@@ -3025,7 +3108,91 @@ function showLibrary() {
 }
 $("settingsTab").onclick = () => {
   if ($("settingsPage").hidden) showPage("settings");
+  loadSystemLog();
 };
+
+// Machines: load ("osv 6/16"), capacity and video. Edited on the primary.
+const nodeEdits = new Set();
+function renderNodes() {
+  const nodes = state.nodes ?? [];
+  $("nodesArticle").hidden = !nodes.length;
+  if (!nodes.length) return;
+  const sync = state.sync;
+  $("syncState").textContent = sync?.role === "secondary"
+    ? (sync.online ? `Đã kết nối máy chính ${sync.primary ?? ""}` : "Mất kết nối máy chính: " + (sync.error ?? "đang thử lại"))
+      + (sync.pending ? ` · ${sync.pending} thay đổi chờ gửi` : "")
+      + (sync.lastSync ? " · đồng bộ lúc " + localTime(sync.lastSync) : "")
+    : "Máy này là máy chính. Máy phụ kết nối qua SSH tunnel.";
+  // Keep inputs the user is typing into.
+  if (nodeEdits.size) return;
+  const editable = state.node?.role === "primary";
+  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Đang ghi</th><th>Lịch</th><th>Tối đa</th><th>Video</th><th></th></tr></thead><tbody>
+    ${nodes.map((n) => `<tr data-node="${n.id}">
+      <td>${icon(n.online ? "circle-check" : "circle-off")} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === state.node?.id ? ' <small class="inline">(máy này)</small>' : ""}
+        ${n.online ? "" : `<small>Ngoại tuyến${n.lastSeen ? " từ " + localTime(n.lastSeen) : ""}</small>`}
+        ${n.checkBlocked ? "<small>Tạm không giao kiểm tra LIVE (lỗi liên tiếp)</small>" : ""}</td>
+      <td>${nodeLoad(n)}</td><td>${n.plans ?? 0}</td>
+      <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số phiên tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
+      <td>${editable ? `<input type="checkbox" data-video ${n.video ? "checked" : ""} aria-label="${attr(n.name)} ghi video">` : n.video ? "Có" : "Không"}</td>
+      <td>${editable ? `<button type="button" data-save-node>Lưu</button>` : ""}</td></tr>`).join("")}
+  </tbody></table>`;
+  icons();
+}
+$("nodeList").addEventListener("input", (event) => {
+  const row = event.target.closest("[data-node]");
+  if (row) nodeEdits.add(row.dataset.node);
+});
+$("nodeList").onclick = async (event) => {
+  const button = event.target.closest("[data-save-node]");
+  if (!button) return;
+  const row = button.closest("[data-node]");
+  button.disabled = true;
+  try {
+    await api("/nodes?" + new URLSearchParams({
+      id: row.dataset.node,
+      maxJobs: row.querySelector("[data-max-jobs]").value,
+      video: row.querySelector("[data-video]").checked,
+    }), true);
+    nodeEdits.delete(row.dataset.node);
+    $("syncState").textContent = "Đã lưu.";
+    await refresh();
+  } catch (err) {
+    $("syncState").textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+const systemLabels = {
+  noCapacity: "Không máy nào còn chỗ ghi",
+  planMoved: "Chuyển lịch",
+  planLost: "Lịch đã sang máy khác",
+  opRejected: "Máy chính không nhận thay đổi",
+  noteOverwritten: "Ghi chú bị ghi đè",
+  tagLimit: "Bỏ nhãn vượt giới hạn",
+  syncOffline: "Mất kết nối máy chính",
+  syncOnline: "Kết nối lại máy chính",
+  nodeJoined: "Máy mới tham gia",
+  recordingDeleted: "Xóa phiên",
+  ffmpegExit: "ffmpeg dừng bất thường",
+  checkError: "Lỗi kiểm tra LIVE",
+};
+const moveReasons = { full: "máy giữ đã đủ phiên", offline: "máy giữ ngoại tuyến", home: "về máy nhà" };
+async function loadSystemLog() {
+  if (!multiNode()) return ($("systemLog").innerHTML = "");
+  try {
+    const { events } = await api("/system-events");
+    const shown = events.filter((e) => systemLabels[e.type]).slice(0, 20);
+    $("systemLog").innerHTML = shown.length ? shown.map((e) => {
+      const detail = e.type === "planMoved"
+        ? ` @${e.channel} → ${nodeById(e.data?.to)?.name ?? "máy khác"} (${moveReasons[e.data?.reason] ?? "bằng tay"})`
+        : e.type === "noteOverwritten" ? ` @${e.channel}: bản cũ "${e.data?.old}"`
+        : e.channel ? " @" + e.channel : e.data?.reason ? ": " + e.data.reason : "";
+      return `<li><time>${localTime(e.at)}</time> ${esc(e.nodeName ?? "")} · ${esc(systemLabels[e.type] + detail)}</li>`;
+    }).join("") : "<li>Chưa có sự kiện.</li>";
+  } catch {
+    $("systemLog").innerHTML = "";
+  }
+}
 $("recordingsTab").onclick = () => {
   if ($("recordingsPage").hidden) showPage("recordings");
 };
@@ -3186,6 +3353,11 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     updateMode();
   }
   quality.onchange = updateMode;
+  // New recordings and plans may go to any machine; editing keeps the plan where it is.
+  $("nodeField").hidden = !multiNode() || !!plan;
+  if (!$("nodeField").hidden)
+    $("recordNode").innerHTML = `<option value="auto">Tự chọn theo tải</option>` + state.nodes.map((n) =>
+      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.video ? "" : " · không ghi video"}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
   let selectedUser = initialChannel?.toLowerCase();
   fillConfig(plan || channelConfig(selectedUser));
   if (plan) {
@@ -3376,10 +3548,13 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     if (mode === "none") timingParams.set("previewMinutes", $("previewMinutes").value);
     timingParams.set("quality", selectedQuality);
     timingParams.set("adaptive", adaptive);
+    if (!$("nodeField").hidden) timingParams.set("node", $("recordNode").value);
     try {
       const result = await api((plan ? "/updateAuto?" : "/start?") + timingParams, true);
       if (result.warning) channelErrors.set(user.toLowerCase(), result.warning);
       else channelErrors.delete(user.toLowerCase());
+      if (result.node && result.node !== state.node?.id)
+        $("warning").textContent = `Đã giao @${user} cho máy ${result.nodeName ?? "khác"}.`;
       if (form.isConnected && modal.open) {
         modal.close();
         if (!plan) {
@@ -3408,6 +3583,7 @@ async function refresh() {
     const next = await api("/sessions");
     // A list saved while this request was in flight is newer than its answer.
     if (edits !== savedEdits || savedPending) next.savedChannels = state.savedChannels;
+    if (pinPending) next.pinnedChannels = state.pinnedChannels;
     if (token !== tick) return;
     if (next.lives) {
       next.sessions = next.lives;
@@ -3455,6 +3631,15 @@ async function refresh() {
       }
       if (token !== tick) return;
     }
+    if (Array.isArray(next.pinnedChannels) && channelSet("pinnedChannels").size) {
+      pinImport ??= importPins().finally(() => (pinImport = undefined));
+      try {
+        next.pinnedChannels = (await pinImport) ?? next.pinnedChannels;
+      } catch {
+        importWarning ||= "Chưa chuyển được kênh ghim lên máy chủ.";
+      }
+      if (token !== tick) return;
+    }
     applyDefaults(next.recordingSettings?.defaults);
     // Keep labels being saved instead of flashing back to the stored version.
     if (noteSaves) next.channelNotes = prev.channelNotes;
@@ -3465,12 +3650,18 @@ async function refresh() {
     if (!switching) $("warning").textContent = importWarning;
     $("recorderNotice").hidden = state.recorderOnline !== false;
     $("status").classList.toggle("offline", state.recorderOnline === false);
+    const sync = state.sync;
+    const syncText = sync?.role === "secondary"
+      ? sync.online ? "" : " · Mất kết nối máy chính" + (sync.pending ? ` (${sync.pending} thay đổi chờ gửi)` : "")
+      : "";
     $("status").textContent =
-      state.recorderOnline === false
+      (state.recorderOnline === false
         ? "Bộ ghi đang tắt"
         : state.active.length
           ? state.active.length + " đang ghi"
-          : "Sẵn sàng";
+          : "Sẵn sàng") + syncText;
+    $("status").classList.toggle("syncOffline", !!syncText);
+    renderNodes();
     if (listing()) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
     } else if (!$("statsPage").hidden) {

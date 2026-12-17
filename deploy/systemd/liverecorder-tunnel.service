@@ -1,0 +1,14 @@
+# Secondary on Linux: keeps the SSH tunnel to the primary's sync port open.
+# Needs key-based SSH to the host named "osv" in ~/.ssh/config.
+[Unit]
+Description=LiveRecorder SSH tunnel to the primary
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -L 7451:127.0.0.1:7451 osv
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

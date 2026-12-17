@@ -262,10 +262,11 @@ export async function channelStats(user, index, { days = 0, active = new Set(), 
     /^\d{4}-/.test(id.slice(prefix.length)));
   const items = [];
   for (const id of ids) {
-    const { dir, disk = "" } = index.get(id);
+    // Archived sessions (primary) were stored as they arrived.
+    const { dir, disk = "", node: owner = nodeId } = index.get(id);
     // A disk read error keeps what was stored before.
-    await ingest(db, { nodeId, dir, disk }).catch(() => null);
-    const rec = db.get("SELECT id FROM recordings WHERE node_id = ? AND folder = ?", nodeId, id);
+    if (disk !== "archive") await ingest(db, { nodeId: owner, dir, disk }).catch(() => null);
+    const rec = db.get("SELECT id FROM recordings WHERE node_id = ? AND folder = ?", owner, id);
     const data = rec && recordingData(db, rec.id, { dedupe: true, names: false });
     if (data && Number.isFinite(data.started)) items.push({ id, data });
   }

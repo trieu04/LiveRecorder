@@ -5337,3 +5337,96 @@ body.reviewing #sessionRail {
     flex: 1 1 100%;
   }
 }
+
+/* Machines (multi-node) */
+#status.syncOffline:before {
+  background: #dc9426;
+  box-shadow: 0 0 0 4px #fff4db;
+}
+.nodeTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.nodeTable th, .nodeTable td {
+  text-align: left;
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+  vertical-align: top;
+}
+.nodeTable td small {
+  display: block;
+  color: var(--muted);
+}
+.nodeTable td svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+.nodeTable input[type="number"] {
+  width: 72px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.nodeTable [data-save-node] {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  color: #414966;
+  background: #f3f4f9;
+}
+.nodeTable [data-save-node]:enabled:hover {
+  background: #e8e5fb;
+  color: #5133bc;
+}
+.nodeTable td small.inline {
+  display: inline;
+}
+#systemLog {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  max-height: 260px;
+  overflow: auto;
+}
+#systemLog li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+#systemLog time {
+  font-variant-numeric: tabular-nums;
+}
+#nodeField {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.cardActions:has(.moveNode) {
+  flex-wrap: wrap;
+}
+.moveNode {
+  flex: 1 1 160px;
+  min-height: 38px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+}
+.nodeName {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.nodeName svg {
+  width: 13px;
+  height: 13px;
+}

@@ -2,16 +2,19 @@ import { account, avatarFile } from "./accounts.js";
 import { connectionInfo, lives, continuous, playlist } from "./cuts.js";
 import { createInterface } from "node:readline";
 import { imageUrl, interaction } from "./participants.js";
-import { recordingRoot, configure, storage, indexSessions, recordingBytes, local } from "./storage.js";
+import { recordingRoot, configure, storage, indexSessions, archiveSessions, recordingBytes, local } from "./storage.js";
 import { base } from "./paths.js";
 import { localNode } from "./node.js";
-import { deleteRecording, ingest, openEvents } from "./db/events.js";
+import { deleteRecording, ingest, ingestSystem, openEvents, systemEvents } from "./db/events.js";
+import { change, queue, stateDb } from "./shared-state.js";
+import { nodes as listNodes } from "./db/state.js";
+import { systemFile } from "./system-events.js";
 import { searchComments, viewerHistory } from "./db/search.js";
 import { createServer } from "node:http";
 import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
 import { readChannelNotes, saveChannelNote } from "./channel-notes.js";
 import { readChecks, saveChecks } from "./live-checks.js";
-import { readSavedChannels, updateSavedChannels } from "./saved-channels.js";
+import { readPinnedChannels, readSavedChannels, updatePinnedChannels, updateSavedChannels } from "./saved-channels.js";
 import { requestManager, offlineMessage, schedule } from "./manager.js";
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, mkdir, stat, open, rm } from "node:fs/promises";
@@ -21,6 +24,7 @@ import { parsePreviewMinutes, previewFrames } from "./previews.js";
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
 import { statsAverage } from "./analysis.js";
+import { RAW, interactionsFile, readInteractions, readPlainOrPacked } from "./interactions.js";
 import { channelStats } from "./channel-stats.js";
 const scanning = new Set();
 const preparing = new Set();
@@ -53,6 +57,65 @@ if (existing.length) {
     channels: Object.fromEntries(existing.map(config => [config.name, config])),
   }, true);
 }
+// The primary also lists what other machines recorded (journal, summary and
+// images, no video). A folder on a local disk wins over its archived copy.
+function sessionIndex() {
+  const local = indexSessions();
+  if (localNode().role !== "primary") return local;
+  const merged = archiveSessions();
+  for (const [id, entry] of local) merged.set(id, entry);
+  return merged;
+}
+const stateNodes = () => listNodes(stateDb());
+const nodeNames = () => {
+  try {
+    return new Map(stateNodes().map((n) => [n.id, n.name]));
+  } catch {
+    return new Map();
+  }
+};
+async function readText(file) {
+  const stream = readPlainOrPacked(file);
+  if (!stream) return "";
+  let text = "";
+  for await (const chunk of stream) text += chunk;
+  return text;
+}
+// An archived session is described from events.sqlite, which the primary
+// filled when the journal arrived.
+async function describeArchive(id, { dir, node: owner }) {
+  events ??= openEvents();
+  const rec = events.get("SELECT * FROM recordings WHERE node_id = ? AND folder = ?", owner, id);
+  const summary = rec?.summary ? JSON.parse(rec.summary)
+    : await readFile(join(dir, "summary.json"), "utf8").then(JSON.parse).catch(() => null);
+  const entries = await readdir(join(dir, "media")).catch(() => []);
+  const head = (await readText(join(dir, "events.jsonl")).catch(() => "")).slice(0, 65536);
+  const connected = head.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .find((r) => r?.type === "connected");
+  const last = rec ? events.get("SELECT viewers, hearts FROM samples WHERE recording_id = ? ORDER BY line DESC LIMIT 1", rec.id) : null;
+  return {
+    quality: rec?.quality ?? "none",
+    playMs: 0,
+    roomId: rec?.room_id ?? null,
+    displayName: connected?.displayName,
+    video: false,
+    id,
+    disk: "archive",
+    node: owner,
+    nodeName: nodeNames().get(owner) ?? owner.slice(0, 8),
+    size: 0,
+    ms: rec?.max_ms ?? 0,
+    started: rec?.started ?? undefined,
+    avatar: entries.includes("avatar.jpg") ? "/media/" + id + "/avatar.jpg" : undefined,
+    thumb: entries.includes("thumbnail.jpg") ? "thumbnail.jpg" : undefined,
+    viewers: rec?.closed ? summary?.peakViewers : last?.viewers,
+    hearts: rec?.closed ? summary?.lastTotalHearts : last?.hearts,
+    ...(rec?.closed ? await viewerStats(dir, summary) : {}),
+    // Still being recorded elsewhere until the other machine sends the end.
+    status: !rec?.closed ? "remote" : summary ? "saved" : "partial",
+  };
+}
+
 // Earlier journals stored avatar URLs only in the detailed interaction archive.
 async function restoreAvatars(dir, rows) {
   const bySequence = new Map();
@@ -60,7 +123,8 @@ async function restoreAvatars(dir, rows) {
     if (row.sequence) bySequence.set(row.sequence, row);
   }
   if (!bySequence.size) return;
-  const input = createReadStream(join(dir, "interactions.jsonl"));
+  const input = readInteractions(dir);
+  if (!input) return;
   const lines = createInterface({ input, crlfDelay: Infinity });
   for await (const line of lines) {
     try {
@@ -94,7 +158,9 @@ async function viewerStats(dir, summary) {
   return csv ? statsAverage(csv) : { averageViewers: null, viewerMs: 0 };
 }
 
-async function describe(id, { dir, disk }, jobs, interrupted) {
+async function describe(id, entry, jobs, interrupted) {
+  if (entry.disk === "archive") return describeArchive(id, entry);
+  const { dir, disk } = entry;
   const job = jobs.get(id);
   const info = await stat(join(dir, "events.jsonl")).catch(() => null);
   const size =
@@ -228,7 +294,7 @@ const server = createServer(async (req, res) => {
       /^\/media\/([\w.-]+)\/(avatar\.jpg|thumbnail\.jpg|preview-\d{12}\.jpg|play\.m3u8|play\d+\.ts|frame-\d{6,}\.jpg)$/,
     );
     if (media && ![".", ".."].includes(media[1])) {
-      const session = indexSessions().get(media[1]);
+      const session = sessionIndex().get(media[1]);
       if (!session) return send({}, 404);
       const file = join(session.dir, "media", media[2]);
       if (!existsSync(file)) return send({}, 404);
@@ -302,6 +368,19 @@ const server = createServer(async (req, res) => {
           return send({ error: err.code ? "Không lưu được cấu hình ghi." : err.message }, 400);
         }
       }
+      if (path === "/pinned-channels") {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 64 * 1024) return send({ error: "Danh sách quá lớn." }, 413);
+        }
+        try {
+          return send({ pinnedChannels: updatePinnedChannels(JSON.parse(body)) });
+        } catch (err) {
+          return send({ error: err.code ? "Không lưu được kênh ghim." : err.message }, 400);
+        }
+      }
       if (path === "/saved-channels") {
         let body = "";
         req.setEncoding("utf8");
@@ -350,7 +429,13 @@ const server = createServer(async (req, res) => {
           return send({ error: "Phiên đang ghi hoặc đang xử lý" }, 409);
         scanning.add(id);
         try {
-          return send({ track: await findMusic(dir, start) });
+          const track = await findMusic(dir, start);
+          try {
+            // A secondary sends the new music.json to the primary.
+            events ??= openEvents();
+            events.run("UPDATE recordings SET files_dirty = 1 WHERE node_id = ? AND folder = ? AND closed = 1", localNode().id, id);
+          } catch {}
+          return send({ track });
         } catch (error) {
           return send(
             {
@@ -417,6 +502,8 @@ const server = createServer(async (req, res) => {
           try {
             events ??= openEvents();
             deleteRecording(events, localNode().id, id);
+            // Deleting here deletes the copy on the primary as well.
+            queue("recording", id, "delete");
           } catch (error) {
             console.warn("Không xóa được phiên khỏi database:", error.message);
           }
@@ -427,8 +514,29 @@ const server = createServer(async (req, res) => {
           preparing.delete(id);
         }
       }
-      if (["/start", "/stop", "/cancel", "/updateAuto"].includes(path) && !snapshot.online)
+      if (["/start", "/stop", "/cancel", "/updateAuto", "/transfer"].includes(path) && !snapshot.online)
         return send({ error: offlineMessage }, 503);
+      if (path === "/nodes") {
+        const id = url.searchParams.get("id");
+        const payload = {};
+        if (url.searchParams.has("maxJobs")) payload.max_jobs = Number(url.searchParams.get("maxJobs"));
+        if (url.searchParams.has("video")) payload.video = url.searchParams.get("video") === "true";
+        if (url.searchParams.has("name")) payload.name = url.searchParams.get("name");
+        try {
+          change("node", id, "set", payload);
+          return send({});
+        } catch (error) {
+          return send({ error: error.message }, 400);
+        }
+      }
+      if (path === "/transfer") {
+        const result = await requestManager("transfer", { name: url.searchParams.get("name") ?? "", to: url.searchParams.get("to") ?? "" });
+        return send(result, result.error ? 409 : 200);
+      }
+      if (path === "/stop" && url.searchParams.get("node")) {
+        const result = await requestManager("stop", { node: url.searchParams.get("node"), name: url.searchParams.get("name") ?? "" });
+        return send(result, result.error ? 409 : 200);
+      }
       if (path === "/stop" || path === "/cancel") {
         const result = await requestManager(
           path.slice(1),
@@ -471,6 +579,9 @@ const server = createServer(async (req, res) => {
           url.searchParams.get("adaptive") === "true";
         const config = { quality, adaptive, interval, previewMinutes };
         const job = { name, ...config, ...timing };
+        // Which machine records: one picked on the page, or "auto" by load.
+        const machine = url.searchParams.get("node");
+        if (machine && !editing) job.node = machine;
         if (!editing) {
           const { disk, options } = storage();
           const folder = options.find((o) => o.name === disk)?.folder;
@@ -497,7 +608,7 @@ const server = createServer(async (req, res) => {
       const days = Number(url.searchParams.get("days") ?? 0);
       if (!Number.isSafeInteger(days) || days < 0 || days > 3650) return send({}, 400);
       events ??= openEvents();
-      return send(await channelStats(user, indexSessions(), {
+      return send(await channelStats(user, sessionIndex(), {
         days, active: new Set(jobs.keys()), db: events, nodeId: localNode().id,
       }));
     }
@@ -507,6 +618,19 @@ const server = createServer(async (req, res) => {
       if (q.length > 200 || (channel && !/^\w[\w.]{0,63}$/.test(channel))) return send({}, 400);
       await catchUp();
       return send(searchComments(events, { q, channel: channel?.toLowerCase(), limit: 50 }));
+    }
+    if (path === "/system-events" && req.method === "GET") {
+      const channel = url.searchParams.get("channel") || undefined;
+      if (channel && !/^\w[\w.]{0,63}$/.test(channel)) return send({}, 400);
+      events ??= openEvents();
+      try {
+        ingestSystem(events, localNode().id, systemFile());
+      } catch {}
+      const names = nodeNames();
+      return send({
+        events: systemEvents(events, { channel: channel?.toLowerCase(), limit: 200 })
+          .map((e) => ({ ...e, nodeName: names.get(e.node_id) ?? null })),
+      });
     }
     if (path === "/viewer" && req.method === "GET") {
       const key = url.searchParams.get("key") ?? "";
@@ -521,7 +645,7 @@ const server = createServer(async (req, res) => {
       path === "/data" ||
       path === "/download"
     ) {
-      const index = indexSessions();
+      const index = sessionIndex();
       const ids = [...index.keys()].sort((a, b) =>
         b.slice(b.indexOf("-")).localeCompare(a.slice(a.indexOf("-"))),
       );
@@ -555,7 +679,12 @@ const server = createServer(async (req, res) => {
           recordingSettings: readRecordingSettings(),
           channelNotes: readChannelNotes(),
           savedChannels: readSavedChannels(),
+          pinnedChannels: readPinnedChannels(),
           liveStatus: snapshot.lives ?? {},
+          node: snapshot.node,
+          sync: snapshot.sync ?? null,
+          nodes: snapshot.nodes ?? [],
+          remoteJobs: snapshot.remoteJobs ?? [],
           liveRound: snapshot.liveRound,
           supportsQuality: true,
           supportsAdaptive: !!snapshot.supportsAdaptive,
@@ -579,7 +708,12 @@ const server = createServer(async (req, res) => {
       const id = url.searchParams.get("id");
       if (!ids.includes(id)) return send({}, 404);
       const dir = index.get(id).dir;
-      const available = files.filter((f) => existsSync(join(dir, f)));
+      // A finished session keeps interactions.jsonl packed; it is still offered
+      // under its plain name and unpacked while downloading.
+      // A finished session keeps interactions.jsonl packed (the primary packs
+      // events.jsonl too); both are offered under their plain name.
+      const available = files.filter((f) =>
+        f === RAW ? interactionsFile(dir) : existsSync(join(dir, f)) || (f === "events.jsonl" && existsSync(join(dir, f + ".zst"))));
       if (path === "/download") {
         const f = url.searchParams.get("file");
         if (!available.includes(f)) return send({}, 404);
@@ -587,13 +721,11 @@ const server = createServer(async (req, res) => {
           "Content-Disposition",
           'attachment; filename="' + id + "-" + f + '"',
         );
-        return createReadStream(join(dir, f))
+        return (f === RAW ? readInteractions(dir) : readPlainOrPacked(join(dir, f)))
           .on("error", () => res.destroy())
           .pipe(res);
       }
-      const raw = available.includes("events.jsonl")
-        ? await readFile(join(dir, "events.jsonl"), "utf8")
-        : "";
+      const raw = available.includes("events.jsonl") ? await readText(join(dir, "events.jsonl")) : "";
       const rows = raw
         .split("\n")
         .slice(0, -1)

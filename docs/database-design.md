@@ -1,6 +1,6 @@
 # Thiết kế database và đồng bộ nhiều máy
 
-Trạng thái: đã triển khai bước 0–2 (xem "Các bước triển khai"). Cập nhật 2026-12-17.
+Trạng thái: đã triển khai bước 0–8. Bước 9 đã chuẩn bị tệp chạy dịch vụ, chưa triển khai lên `osv` (xem "Các bước triển khai"). Cập nhật 2026-12-17.
 
 ## Mục tiêu
 
@@ -518,12 +518,12 @@ Video của máy phụ không đưa lên máy chính. Video do chính `osv` ghi 
 | 0 ✅ | `LIVE_RECORDER_HOME` cho mọi đường dẫn (`.recorder/`, `control.sock`, `accounts/`, `storage.local.json`, `recordings/`). Tạo `node_id` | Hai bản chạy song song trên một máy với hai thư mục và hai cổng web |
 | 1 ✅ | `src/db/` gồm lớp bọc, migration, trình nạp `events.jsonl` chạy trong manager. Lệnh `db:rebuild` | Số liệu từ SQL khớp `channelStats` hiện tại trên 66 phiên. Lệch chỉ được phép ở phần lọc trùng `message_id` |
 | 2 ✅ | Chuyển `channel-stats.js` sang SQL. Thêm tìm bình luận, lịch sử người xem | Kiểm thử đơn vị với DB trong bộ nhớ, kiểm tra e2e |
-| 3 | Nén `interactions.jsonl` khi phiên kết thúc, lệnh nén phiên cũ, đọc `.zst` trong web | Tải tệp gốc và khôi phục avatar vẫn đúng |
-| 4 | `state.sqlite` và `shared-state.js`, chuyển các tệp JSON và ghim kênh vào, vẫn xuất tệp cũ. Lịch cũ có `home` và `owner` là máy hiện tại. `system-events.jsonl` do manager ghi, `record.js` gửi qua IPC | Chế độ `standalone` chạy như trước |
-| 5 | Máy chủ đồng bộ, `node.json`, `node:invite`, `/sync/poll`, `outbox` | Hai bản trên cùng máy đồng bộ đúng, kể cả khi ngắt giữa chừng |
-| 6 | Gửi sự kiện, tệp và lệnh xóa lên máy chính, `archive/`, thư viện và thống kê toàn hệ thống trên máy chính | Phiên của máy phụ xuất hiện trên `osv`. Xóa trên máy phụ thì mất trên `osv` |
-| 7 | Chia việc: `max_jobs`, `video`, chọn máy khi tạo lịch và ghi ngay, lệnh tức thời, chia vòng kiểm tra, hiện tải trên web | Hai bản trên cùng máy nhận lịch theo tải. Bản đầy chỗ chuyển được lịch cho bản kia |
-| 8 | Chuyển lịch khi máy ngoại tuyến và trả về máy nhà | Tắt một bản 5 phút thì lịch sang bản kia. Bật lại thì lịch về. Thử hai máy cùng tạo lịch một kênh khi mất kết nối |
+| 3 ✅ | Nén `interactions.jsonl` khi phiên kết thúc, lệnh nén phiên cũ, đọc `.zst` trong web | Tải tệp gốc và khôi phục avatar vẫn đúng |
+| 4 ✅ | `state.sqlite` và `shared-state.js`, chuyển các tệp JSON và ghim kênh vào, vẫn xuất tệp cũ. Lịch cũ có `home` và `owner` là máy hiện tại. `system-events.jsonl` do manager ghi, `record.js` gửi qua IPC | Chế độ `standalone` chạy như trước |
+| 5 ✅ | Máy chủ đồng bộ, `node.json`, `node:invite`, `/sync/poll`, `outbox` | Hai bản trên cùng máy đồng bộ đúng, kể cả khi ngắt giữa chừng |
+| 6 ✅ | Gửi sự kiện, tệp và lệnh xóa lên máy chính, `archive/`, thư viện và thống kê toàn hệ thống trên máy chính | Phiên của máy phụ xuất hiện trên `osv`. Xóa trên máy phụ thì mất trên `osv` |
+| 7 ✅ | Chia việc: `max_jobs`, `video`, chọn máy khi tạo lịch và ghi ngay, lệnh tức thời, chia vòng kiểm tra, hiện tải trên web | Hai bản trên cùng máy nhận lịch theo tải. Bản đầy chỗ chuyển được lịch cho bản kia |
+| 8 ✅ | Chuyển lịch khi máy ngoại tuyến và trả về máy nhà | Tắt một bản 5 phút thì lịch sang bản kia. Bật lại thì lịch về. Thử hai máy cùng tạo lịch một kênh khi mất kết nối |
 | 9 | Chạy trên Linux, systemd, SSH tunnel tự khởi động lại, sao lưu tự động | Triển khai thật với `osv` và Mac mini |
 
 Bước 0–4 có ích ngay cả khi chỉ có một máy. Bước 5 trở đi mới cần `osv`.
@@ -533,6 +533,33 @@ Kết quả bước 0–2 (2026-12-17, Mac mini):
 - Bước 0: `src/paths.js` là nơi duy nhất tính đường dẫn dữ liệu. `src/node.js` tạo `.recorder/node.json` (`role: standalone`) lần đầu chạy. Đã chạy hai bản song song, mỗi bản một thư mục và một cổng web.
 - Bước 1: `src/db/sqlite.js`, `src/db/migrations/events/001-init.sql`, `src/db/events.js` (trình nạp, `recordingData()`), `pnpm db:rebuild`. Lần đầu recorder khởi động sẽ nạp toàn bộ phiên cũ. `tests/e2e/check-db.mjs` so SQL với `reduceRecording()` và `stats.csv`: 67/67 phiên khớp hoàn toàn. 510 nghìn dòng nạp trong 11,8 giây, ra tệp 150 MB.
 - Bước 2: `channelStats()` đọc từ SQL, `summarize()` và `giftEvents()` giữ nguyên. Thống kê 17 kênh mất 0,6 giây, so với 1,5 giây khi đọc JSONL. RSS 216 MB, so với 480 MB. Kết quả chỉ lệch ở phần lọc trùng `message_id`. Thêm `GET /comments` (FTS5) và `GET /viewer` (lịch sử một người xem qua mọi kênh). Trên trang Thống kê có ô tìm bình luận, và bấm vào tên người sẽ mở hộp lịch sử. Kiểm tra e2e ở `tests/e2e/check-search.mjs`.
+
+Kết quả bước 3 (2026-12-17, Mac mini):
+
+- `src/interactions.js` nén bằng `node:zlib` (zstd mức 3, có checksum). Tệp được ghi ra `.zst.<pid>.partial` rồi đổi tên, xóa bản gốc sau cùng. Vì vậy dừng giữa chừng không mất dữ liệu, và chạy lại không gây hại.
+- `record.js` nén mỗi đoạn sau `analyze()`, cả khi kết thúc lẫn khi đổi chất lượng. Manager nén lại các đoạn khi tiến trình con đóng, để xử lý trường hợp tiến trình bị giết.
+- `pnpm interactions:pack` nén các phiên cũ. Lệnh bỏ qua phiên manager đang ghi, và phiên có `events.jsonl` hoặc `interactions.jsonl` thay đổi trong 10 phút gần nhất (trường hợp `pnpm start` chạy ngoài manager).
+- Web vẫn hiện `interactions.jsonl` trong danh sách tệp và giải nén khi tải. Khôi phục avatar đọc được `.zst`. Kiểm tra e2e ở `tests/e2e/check-pack.mjs`.
+- Thử trên bản sao phiên lớn nhất: 905 MB còn 23 MB (1/38,9), nén mất 0,6 giây. Giải nén ra đúng từng byte (SHA-256 khớp). Chưa chạy lệnh trên dữ liệu thật trong `KIOXIA480`.
+
+Kết quả bước 4–8 (2026-12-17, Mac mini, hai bản chạy song song):
+
+- Bước 4: `src/db/state.js` (quy tắc áp, đọc, `outbox`, kéo theo `rev`), `src/shared-state.js` (ghi cục bộ, nhập tệp JSON cũ một lần, xuất lại tệp cũ sau mỗi thay đổi), `src/system-events.js`. Manager đọc lịch của mình từ `state.sqlite` mỗi 5 giây và ngay sau mỗi lần đồng bộ. Ghim kênh chuyển từ `localStorage` lên máy chủ khi mở trang. Nhập thử dữ liệu thật (12 lịch, 17 nhãn, cấu hình 16 kênh) trên bản sao: khớp hoàn toàn. Kiểm tra e2e ở `tests/e2e/check-state.mjs`.
+- Bước 5: `src/sync/server.js` (máy chủ trong recorder máy chính, cổng `LIVE_RECORDER_SYNC_PORT`, mặc định 7451), `src/sync/client.js` (máy phụ), `src/node-admin.js` (`node:invite`, `node:join`, `node:list`, `node:set`, `node:revoke`). Long poll trên máy chính kiểm tra `meta.rev` mỗi 250 ms, vì web sửa dữ liệu trong tiến trình khác. Máy phụ ngắt long poll khi `outbox` có thao tác mới.
+- Bước 6: máy phụ gửi `events.jsonl` và `system-events.jsonl` theo vị trí byte (tối đa 1 MB mỗi lần, luôn cắt ở cuối dòng), rồi gửi tệp phụ và báo kết thúc. Máy chính nạp vào `events.sqlite` với `node_id` của máy phụ và nén `events.jsonl` khi phiên kết thúc. Thư viện, phòng xem nhật ký và thống kê trên máy chính có phiên của máy phụ. Tên và avatar kênh dùng chung qua `accounts` và `.recorder/blobs/<sha>`: máy nào vừa lấy thì máy khác dùng lại, không hỏi TikTok.
+- Bước 7: `max_jobs` là giới hạn cứng trong manager. Máy chính chọn máy theo tải, gửi lệnh `start`, `stop`, `checkSaved`, `recordPlan`. Web có ô "Máy ghi", ô chuyển máy trên từng lịch, bảng "Máy ghi" trong Cài đặt và nhật ký vận hành gần đây.
+- Bước 8: máy chính chạy `rebalance()` mỗi 5 giây: chuyển lịch khỏi máy ngoại tuyến quá 5 phút và trả lịch về máy nhà. Kiểm tra e2e ở `tests/e2e/check-sync.mjs`. Máy phụ đi qua một proxy TCP mà kịch bản cắt được, giống SSH tunnel bị đứt. Kịch bản gồm sửa hai chiều, sửa khi mất kết nối, hai máy cùng tạo lịch một kênh khi mất kết nối, xóa phiên, ghi trên máy khác, chuyển lịch khi đầy, chuyển bằng tay, chuyển khi ngoại tuyến rồi về nhà, chia vòng kiểm tra, sao lưu và `db:rebuild` từ `archive/`. `LIVE_RECORDER_TIME_SCALE=0.02` thu mọi khoảng thời gian đồng bộ để chạy trong khoảng 1 phút. Giao diện kiểm tra ở `tests/e2e/check-sync-ui.mjs`.
+- Bước 9 (đã làm một phần): `deploy/systemd/` (recorder, web, SSH tunnel cho máy Linux), `deploy/launchd/` (SSH tunnel cho Mac), sao lưu tự động. Tìm nhạc báo rõ là chỉ chạy trên macOS. Kiểm thử đơn vị và các e2e `check-pack`, `check-state`, `check-sync` đã chạy đạt trong container Linux `node:24`. Có 6 bài kiểm thử đơn vị không chạy được trong container, vì container không có ffmpeg. Còn lại: cài Node 24 và yt-dlp trên `osv`, triển khai thật và đo tải.
+
+Chỗ khác so với thiết kế ban đầu:
+
+- `channels` có thêm `saved_at`, `pinned_at`. `channel_tags` có thêm `added_at`. Các cột này giữ thứ tự người dùng thêm.
+- `plans.owner = ''` khi máy phụ trực tuyến tạo lịch mà không chọn máy. Máy phụ chưa chạy lịch đó cho tới khi máy chính chọn máy.
+- Lời mời là dòng `nodes` có `id = 'pending-…'` và `rev = 0`, nên chưa được đồng bộ. Lần `/sync/hello` đầu tiên đổi `id` thành mã máy phụ đang có, nên `node_id` của các phiên cũ giữ nguyên.
+- Sửa và xóa lịch từ máy khác chỉ được nhận nếu `owner` vẫn đúng như máy gửi thấy. Như vậy web máy phụ vẫn hủy được lịch của máy khác.
+- Xóa phiên đi qua `outbox` như một thao tác (`entity = 'recording'`), không cần `/sync/delete` riêng.
+- Thêm `/sync/command` (máy phụ dừng phiên trên máy khác qua máy chính) và `/sync/check` (máy phụ bấm "Kiểm tra LIVE" thì máy chính chia vòng).
+- `events.sqlite` có thêm bảng `system_files` (migration 002) lưu vị trí nạp và vị trí đã gửi của `system-events.jsonl`.
 
 ## Việc cần kiểm tra
 

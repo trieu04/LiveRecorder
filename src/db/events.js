@@ -1,3 +1,4 @@
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -186,6 +187,8 @@ async function ingestOnce(db, { nodeId, dir, disk = "", close = false }) {
   const file = join(dir, "events.jsonl");
   const size = (await stat(file).catch(() => null))?.size ?? 0;
   let rec = db.get("SELECT * FROM recordings WHERE node_id = ? AND folder = ?", nodeId, folder);
+  // The primary packs a finished journal; what it held is already stored.
+  if (!size && rec && existsSync(file + ".zst")) return { id: rec.id, added: 0 };
   if (rec?.closed && close && rec.summary != null && size === rec.ingested_bytes)
     return { id: rec.id, added: 0 };
   // A shorter file was replaced; start over rather than mix two versions.
@@ -240,10 +243,68 @@ async function ingestOnce(db, { nodeId, dir, disk = "", close = false }) {
   }
   if (close) {
     const summary = await readFile(join(dir, "summary.json"), "utf8").catch(() => null);
-    db.run("UPDATE recordings SET closed = 1, summary = coalesce(?, summary) WHERE id = ?",
-      summary, rec.id);
+    // files_dirty: a secondary sends summary, music and images once it ends.
+    db.run(`UPDATE recordings SET files_dirty = CASE WHEN closed = 0 THEN 1 ELSE files_dirty END,
+      closed = 1, summary = coalesce(?, summary) WHERE id = ?`, summary, rec.id);
   }
   return { id: rec.id, added };
+}
+
+// system-events.jsonl of one machine: small lines, read up to the last \n.
+// seq is the line number, so reading the same part twice inserts nothing.
+export function ingestSystem(db, nodeId, file, maxBytes = 4 << 20) {
+  const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  const cursor = db.get("SELECT * FROM system_files WHERE node_id = ?", nodeId) ??
+    { ingested_bytes: 0, ingested_lines: 0 };
+  if (size < cursor.ingested_bytes) {
+    // The file was replaced: read it again from the start.
+    cursor.ingested_bytes = 0;
+    cursor.ingested_lines = 0;
+  }
+  if (size <= cursor.ingested_bytes) return 0;
+  const length = Math.min(size - cursor.ingested_bytes, maxBytes);
+  const buffer = Buffer.alloc(length);
+  const handle = openSync(file, "r");
+  try {
+    readSync(handle, buffer, 0, length, cursor.ingested_bytes);
+  } finally {
+    closeSync(handle);
+  }
+  const end = buffer.lastIndexOf(10);
+  if (end < 0) return 0;
+  const lines = buffer.toString("utf8", 0, end).split("\n");
+  db.transaction(() => {
+    let seq = cursor.ingested_lines;
+    for (const text of lines) {
+      seq++;
+      let row;
+      try {
+        row = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      const at = Date.parse(row?.at);
+      if (!Number.isFinite(at) || typeof row.type !== "string") continue;
+      db.run(`INSERT INTO system_events (node_id, seq, at, type, channel, folder, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (node_id, seq) DO NOTHING`,
+      nodeId, seq, at, row.type, row.channel ?? null, row.folder ?? null, row.data ? JSON.stringify(row.data) : null);
+    }
+    db.run(`INSERT INTO system_files (node_id, ingested_bytes, ingested_lines) VALUES (?, ?, ?)
+      ON CONFLICT (node_id) DO UPDATE SET ingested_bytes = excluded.ingested_bytes, ingested_lines = excluded.ingested_lines`,
+    nodeId, cursor.ingested_bytes + end + 1, seq);
+  });
+  return lines.length;
+}
+
+export function systemEvents(db, { channel, node, types, since = 0, limit = 200 } = {}) {
+  const where = ["at >= ?"];
+  const params = [since];
+  if (channel) where.push("channel = ?") && params.push(channel);
+  if (node) where.push("node_id = ?") && params.push(node);
+  if (types?.length) where.push(`type IN (${types.map(() => "?").join(", ")})`) && params.push(...types);
+  return db.all(`SELECT node_id, seq, at, type, channel, folder, data FROM system_events
+    WHERE ${where.join(" AND ")} ORDER BY at DESC, seq DESC LIMIT ?`, ...params, limit)
+    .map((r) => ({ ...r, data: r.data ? JSON.parse(r.data) : undefined }));
 }
 
 // One ingest at a time: two passes over the same file would insert twice.
@@ -255,11 +316,20 @@ export class Ingester {
     this.running = null;
   }
 
-  add(dir, { disk = "", close = false } = {}) {
+  // nodeId: the primary also reads journals other machines sent to archive/.
+  add(dir, { disk = "", close = false, nodeId = this.nodeId } = {}) {
     const queued = this.queue.get(dir);
     if (queued) queued.close ||= close;
-    else this.queue.set(dir, { dir, disk, close });
+    else this.queue.set(dir, { dir, disk, close, nodeId });
     return (this.running ??= this.drain());
+  }
+
+  system(nodeId, file) {
+    try {
+      return ingestSystem(this.db, nodeId, file);
+    } catch (error) {
+      console.warn("Không nạp được sự kiện vận hành:", error.message);
+    }
   }
 
   async drain() {
@@ -268,7 +338,7 @@ export class Ingester {
         const [dir, job] = this.queue.entries().next().value;
         this.queue.delete(dir);
         try {
-          await ingest(this.db, { nodeId: this.nodeId, ...job });
+          await ingest(this.db, job);
         } catch (error) {
           // An unplugged disk or full volume: retried on the next pass.
           if (!this.warned?.has(dir)) {

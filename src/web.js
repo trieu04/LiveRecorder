@@ -18,6 +18,7 @@ import { parsePreviewMinutes, previewFrames } from "./previews.js";
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
 import { statsAverage } from "./analysis.js";
+import { channelStats } from "./channel-stats.js";
 const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
@@ -228,7 +229,7 @@ const server = createServer(async (req, res) => {
     }
     const snapshot =
       req.method === "POST" ||
-      ["/sessions", "/data", "/live.m3u8"].includes(path)
+      ["/sessions", "/data", "/live.m3u8", "/channel-stats"].includes(path)
         ? await requestManager("list")
         : { jobs: [] };
     const jobs = new Map(snapshot.jobs.map((job) => [job.id, job]));
@@ -465,6 +466,13 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return send({ error: e.message }, 400);
       }
+    }
+    if (path === "/channel-stats") {
+      const user = url.searchParams.get("user");
+      if (!/^\w[\w.]{0,63}$/.test(user ?? "")) return send({}, 400);
+      const days = Number(url.searchParams.get("days") ?? 0);
+      if (!Number.isSafeInteger(days) || days < 0 || days > 3650) return send({}, 400);
+      return send(await channelStats(user, indexSessions(), { days, active: new Set(jobs.keys()) }));
     }
     if (
       path === "/sessions" ||

@@ -2010,6 +2010,7 @@ function channelHTML(item) {
       title="${labeled ? "Sửa nhãn và ghi chú" : "Thêm nhãn, ghi chú"}" aria-label="${labeled ? "Sửa" : "Thêm"} nhãn và ghi chú @${key}">${icon(labeled ? "pencil" : "tag")}${labeled ? "" : "Nhãn, ghi chú"}</button>`;
   const saveLabel = saved ? "Bỏ lưu kênh" : "Lưu kênh";
   const tools = settings +
+    (count ? `<button type="button" data-stats="${key}" title="Thống kê kênh" aria-label="Thống kê @${key}">${icon("chart-column")}</button>` : "") +
     (count ? `<button type="button" data-sessions="${key}" title="Xem ${count} phiên đã ghi" aria-label="Xem ${count} phiên đã ghi của @${key}">${icon("library")}<span>${count}</span></button>` : "") +
     `<button type="button" class="saveChannel" ${saved ? "data-forget" : "data-save"}="${key}" aria-pressed="${saved}"
       title="${saveLabel}" aria-label="${saveLabel} @${key}">${icon("bookmark")}</button>` +
@@ -2260,7 +2261,8 @@ $("channelStatus").onclick = (event) => {
 $("library").onclick = async (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
-  const { configure, timer, cancel, auto, start, pin, labels, sessions, save, forget, tag, open, stop } = button.dataset;
+  const { configure, timer, cancel, auto, start, pin, labels, sessions, stats, save, forget, tag, open, stop } = button.dataset;
+  if (stats) return showStats(stats);
   if (open) return selectSession(open);
   if (stop) return confirmStop(stop);
   if (pin) return togglePin(pin, $("favoriteGrid"));
@@ -2489,10 +2491,299 @@ $("sessionRail").onclick = (event) => {
   const key = event.target.closest("[data-rail]")?.dataset.rail;
   if (key) selectSession(key);
 };
+// CHANNEL STATS
+let statsUser = "",
+  statsDays = 0,
+  statsData = null,
+  statsLoadedAt = 0,
+  statsRequest = 0,
+  statsMetric = "coins";
+const statsDayOptions = [7, 30, 90, 0];
+const compact = new Intl.NumberFormat("vi-VN", { notation: "compact", maximumFractionDigits: 1 });
+const statsMetrics = {
+  coins: { label: "Xu quà", value: (l) => l.coins, text: (l) => coinText(l.coins, l.unknown) },
+  averageViewers: { label: "Người xem trung bình", value: (l) => l.averageViewers },
+  peakViewers: { label: "Đỉnh người xem", value: (l) => l.peakViewers },
+  people: { label: "Người tương tác", value: (l) => l.people },
+  gifters: { label: "Người tặng quà", value: (l) => l.gifters },
+  chat: { label: "Bình luận", value: (l) => l.counts.chat },
+  ms: { label: "Thời lượng ghi (phút)", value: (l) => Math.round(l.ms / 60000), text: (l) => time(l.ms) },
+};
+const dayLabel = (ms) =>
+  new Date(ms).toLocaleDateString("vi-VN", { timeZone: zone, day: "2-digit", month: "2-digit" });
+const hoursText = (ms) => {
+  const minutes = Math.round(ms / 60000);
+  return minutes < 60 ? minutes + " phút" : Math.floor(minutes / 60) + " giờ " + String(minutes % 60).padStart(2, "0");
+};
+function statsChannels() {
+  const users = new Map();
+  for (const s of state.sessions ?? []) {
+    const user = name(s.id).toLowerCase();
+    const entry = users.get(user) ?? { count: 0, last: 0 };
+    entry.count++;
+    entry.last = Math.max(entry.last, s.started || 0);
+    users.set(user, entry);
+  }
+  return [...users].sort((a, b) => b[1].last - a[1].last);
+}
+function statsNav() {
+  const channels = statsChannels();
+  if (channels.length && !channels.some(([user]) => user === statsUser)) statsUser = channels[0][0];
+  const html = channels
+    .map(([user, { count }]) => `<option value="${attr(user)}">@${esc(user)}${displayName(user) ? " · " + esc(displayName(user)) : ""} (${count} phiên)</option>`)
+    .join("");
+  const pick = $("statsChannel");
+  if (pick.dataset.key !== html) {
+    pick.dataset.key = html;
+    pick.innerHTML = html;
+  }
+  pick.value = statsUser;
+  for (const button of $("statsDays").querySelectorAll("[data-days]"))
+    button.setAttribute("aria-pressed", String(Number(button.dataset.days) === statsDays));
+  $("statsSessions").disabled = !statsUser;
+}
+async function loadStats(force = false) {
+  statsNav();
+  if (!statsUser) {
+    statsData = null;
+    $("statsSpan").textContent = "";
+    $("statsBody").innerHTML = `<article class="empty">${icon("chart-column")}<h2>Chưa có phiên đã ghi</h2><small>Ghi một phiên live để xem thống kê kênh.</small></article>`;
+    icons();
+    return;
+  }
+  const key = statsUser + "/" + statsDays;
+  if (!force && statsData?.key === key) return renderStats();
+  const request = ++statsRequest;
+  if (statsData?.key !== key) {
+    $("statsBody").setAttribute("aria-busy", "true");
+    $("statsBody").innerHTML = `<article class="empty">${icon("loader-circle")}<h2>Đang tổng hợp…</h2><small>Đọc nhật ký các phiên của @${esc(statsUser)}.</small></article>`;
+    icons();
+  }
+  try {
+    const data = await api("/channel-stats?user=" + encodeURIComponent(statsUser) + "&days=" + statsDays);
+    if (request !== statsRequest) return;
+    statsData = { ...data, key };
+    statsLoadedAt = Date.now();
+    renderStats();
+  } catch (error) {
+    if (request !== statsRequest) return;
+    statsData = null;
+    $("statsBody").innerHTML = `<article class="empty">${icon("triangle-alert")}<h2>Không tải được thống kê</h2><small>${esc(error.message === "Không tải được phiên" ? "Kiểm tra máy chủ web và ổ lưu trữ." : error.message)}</small></article>`;
+    icons();
+  } finally {
+    if (request === statsRequest) $("statsBody").removeAttribute("aria-busy");
+  }
+}
+// Clean axis steps: 1, 2, 2.5 or 5 times a power of ten, never below one.
+function niceTicks(max) {
+  if (!(max > 0)) return [0, 1];
+  const raw = max / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= raw));
+  const ticks = [];
+  for (let t = 0; t <= max + step * 0.999; t += step) ticks.push(Math.round(t * 100) / 100);
+  return ticks;
+}
+const axisNumber = (n) => (n >= 10000 ? compact.format(n) : fmt(n));
+// Single-series column chart in HTML so text never scales with the plot.
+function columnChart({ values, tips, labels, every = 1, reference, open }) {
+  const ticks = niceTicks(Math.max(0, ...values.filter(Number.isFinite)));
+  const top = ticks.at(-1);
+  const pct = (v) => (v / top) * 100;
+  const grid = ticks
+    .map((t) => `<span style="bottom:${pct(t)}%"><small>${axisNumber(t)}</small></span>`)
+    .join("");
+  const line = Number.isFinite(reference?.value) && reference.value > 0
+    ? `<span class="colReference" style="bottom:${pct(reference.value)}%"><small>${esc(reference.label)} ${axisNumber(reference.value)}</small></span>` : "";
+  const bars = values
+    .map((v, i) => {
+      const height = Number.isFinite(v) && v > 0 ? Math.max(1.5, pct(v)) : 0;
+      const tag = open ? "button" : "span";
+      return `<${tag} ${open ? `type="button" data-live="${i}"` : 'tabindex="0"'} class="col" data-tip="${attr(tips[i])}" aria-label="${attr(tips[i].replaceAll("\n", ". "))}"><i style="height:${height}%"></i></${tag}>`;
+    })
+    .join("");
+  const axis = labels
+    .map((label, i) => `<span>${i % every === 0 ? esc(label) : ""}</span>`)
+    .join("");
+  return `<div class="colChart"><div class="colPlot"><div class="colGrid" aria-hidden="true">${grid}</div>${line}<div class="colBars">${bars}</div></div><div class="colAxis" aria-hidden="true">${axis}</div></div>`;
+}
+function statsPerson(p, i, value, detail) {
+  const label = p.nickname || p.username || "Ẩn danh";
+  const handle = p.username
+    ? `<a href="https://www.tiktok.com/@${encodeURIComponent(p.username)}" target="_blank" rel="noopener noreferrer">@${esc(p.username)}</a>` : "";
+  return `<li><span class="rank">${i + 1}</span>${avatar({ ...p, profile: { avatarUrl: p.avatarUrl } }, colors[i % colors.length])}
+    <span class="who"><bdi>${esc(label)}</bdi><small>${handle}</small></span>
+    <span class="score"><strong>${value}</strong><small>${detail}</small></span></li>`;
+}
+function statsList(title, symbol, rows, empty) {
+  return `<article class="statsList"><h2>${icon(symbol)}${title}</h2>${rows.length ? `<ol>${rows.join("")}</ol>` : `<p>${empty}</p>`}</article>`;
+}
+function renderStats() {
+  const data = statsData;
+  const t = data.totals;
+  const range = statsDays ? statsDays + " ngày gần nhất" : "Toàn bộ";
+  $("statsSpan").textContent = t.lives
+    ? `${range} · ${dayLabel(t.first)}${dayLabel(t.first) !== dayLabel(t.last) ? " – " + dayLabel(t.last) : ""}` : "";
+  if (!t.lives) {
+    $("statsBody").innerHTML = `<article class="empty">${icon("calendar-x")}<h2>Không có phiên trong khoảng này</h2><small>Chọn khoảng thời gian dài hơn.</small></article>`;
+    icons();
+    return;
+  }
+  const lives = data.lives;
+  const tiles = [
+    ["radio", "Phiên live", fmt(t.lives), t.recordings > t.lives ? fmt(t.recordings) + " lần ghi" : "Mỗi phiên một lần ghi"],
+    ["clock-3", "Thời gian ghi", hoursText(t.ms), "Trung bình " + hoursText(t.ms / t.lives) + " mỗi phiên"],
+    ["users", "Người xem trung bình", fmt(t.averageViewers), "Đỉnh " + fmt(t.peakViewers)],
+    ["gift", "Xu quà", coinText(t.coins, t.unknown), fmt(t.units) + " món · " + fmt(t.gifters) + " người tặng"],
+    ["user-check", "Người tương tác", fmt(t.people), fmt(t.returning) + " người có mặt từ 2 phiên"],
+    ["message-circle", "Bình luận", fmt(t.counts.chat), fmt(t.likes) + " tim quan sát được"],
+  ]
+    .map(([symbol, label, value, detail]) => `<div>${icon(symbol)}<small>${label}</small><strong>${value}</strong><span>${detail}</span></div>`)
+    .join("");
+  const metric = statsMetrics[statsMetric];
+  const values = lives.map(metric.value);
+  const known = values.filter(Number.isFinite);
+  const mean = known.length ? Math.round(known.reduce((n, v) => n + v, 0) / known.length) : null;
+  const perLive = columnChart({
+    values,
+    labels: lives.map((l) => dayLabel(l.started)),
+    every: Math.max(1, Math.ceil(lives.length / 8)),
+    reference: lives.length > 1 ? { value: mean, label: "TB" } : null,
+    open: true,
+    tips: lives.map((l, i) =>
+      `${fullAt(l.started)}${l.active ? " · Đang ghi" : ""}\n${metric.label}: ${metric.text ? metric.text(l) : fmt(values[i])}\nThời lượng ${time(l.ms)} · ${fmt(l.people)} người tương tác`),
+  });
+  const hourChart = columnChart({
+    values: data.hours,
+    labels: data.hours.map((_, h) => h + "h"),
+    every: 3,
+    tips: data.hours.map((n, h) => `${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59\nCó ghi trong ${n}/${t.lives} phiên`),
+  });
+  const metricOptions = Object.entries(statsMetrics)
+    .map(([key, m]) => `<option value="${key}" ${key === statsMetric ? "selected" : ""}>${m.label}</option>`)
+    .join("");
+  const gifters = data.topGifters.map((p, i) =>
+    statsPerson(p, i, coinText(p.coins, p.unknown), `${fmt(p.units)} món · ${fmt(p.lives)} phiên`));
+  const chatters = data.topChatters.map((p, i) =>
+    statsPerson(p, i, fmt(p.chat), `bình luận · ${fmt(p.lives)} phiên`));
+  const loyal = data.topLoyal.map((p, i) =>
+    statsPerson(p, i, fmt(p.lives) + " phiên", `${fmt(p.events)} tương tác`));
+  const gifts = data.topGifts.map((g, i) => `<li><span class="rank">${i + 1}</span><span class="who"><bdi>${esc(g.name)}</bdi>
+    <small>${g.unitCoins == null ? "Chưa rõ giá" : fmt(g.unitCoins) + " xu/món"}</small></span>
+    <span class="score"><strong>${g.unitCoins == null ? "—" : fmt(g.coins) + " xu"}</strong><small>${fmt(g.units)} món · ${fmt(g.senders)} người</small></span></li>`);
+  const rows = lives
+    .map((l, i) => [l, i])
+    .reverse()
+    .map(([l, i]) => `<tr>
+      <th scope="row"><button type="button" data-live="${i}">${fullAt(l.started)}</button>${l.active ? '<em class="live">Đang ghi</em>' : ""}</th>
+      <td>${time(l.ms)}${l.ids.length > 1 ? `<small>${l.ids.length} lần ghi</small>` : ""}</td>
+      <td>${fmt(l.averageViewers)}</td><td>${fmt(l.peakViewers)}</td>
+      <td>${fmt(l.people)}</td><td>${fmt(l.counts.chat)}</td>
+      <td>${coinText(l.coins, l.unknown)}<small>${fmt(l.gifters)} người tặng</small></td>
+    </tr>`)
+    .join("");
+  $("statsBody").innerHTML = `
+    <div class="statsTiles">${tiles}</div>
+    <div class="statsCharts">
+      <article class="statsChart">
+        <div class="chartHead"><div><h2>Theo từng phiên</h2><small>Bấm một cột để mở phiên. Đường đứt là mức trung bình.</small></div>
+          <select id="statsMetric" aria-label="Chỉ số">${metricOptions}</select></div>
+        ${perLive}
+      </article>
+      <article class="statsChart">
+        <div class="chartHead"><div><h2>Khung giờ LIVE</h2><small>Số phiên có ghi trong từng giờ, giờ Việt Nam.</small></div></div>
+        ${hourChart}
+      </article>
+    </div>
+    <div class="statsLists">
+      ${statsList("Tặng quà nhiều nhất", "gift", gifters, "Chưa có quà.")}
+      ${statsList("Quà được tặng", "package", gifts, "Chưa có quà.")}
+      ${statsList("Bình luận nhiều nhất", "message-circle", chatters, "Chưa có bình luận.")}
+      ${statsList("Quay lại nhiều phiên", "repeat", loyal, t.lives > 1 ? "Chưa có ai xuất hiện ở từ 2 phiên." : "Cần ít nhất 2 phiên.")}
+    </div>
+    <article class="statsLives">
+      <h2>${icon("list")}Các phiên <em>${fmt(t.lives)}</em></h2>
+      <div class="tableScroll"><table>
+        <thead><tr><th scope="col">Bắt đầu</th><th scope="col">Thời lượng ghi</th><th scope="col">Người xem TB</th><th scope="col">Đỉnh</th>
+          <th scope="col">Tương tác</th><th scope="col">Bình luận</th><th scope="col">Xu quà</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </article>`;
+  icons();
+}
+function openStatsLive(index) {
+  const live = statsData?.lives[index];
+  if (!live) return;
+  const session = state.sessions.find((s) => sourcesOf(s).some((p) => live.ids.includes(p.id)));
+  selectSession(session?.id ?? live.id);
+}
+function showStats(user) {
+  if (user) statsUser = user.toLowerCase();
+  if ($("statsPage").hidden) showPage("stats");
+  else {
+    loadStats();
+    saveRoute();
+  }
+}
+$("statsTab").onclick = () => showStats();
+$("statsChannel").onchange = () => {
+  statsUser = $("statsChannel").value;
+  loadStats();
+  saveRoute();
+};
+$("statsDays").onclick = (event) => {
+  const value = event.target.closest("[data-days]")?.dataset.days;
+  if (value == null) return;
+  statsDays = Number(value);
+  loadStats();
+  saveRoute();
+};
+$("statsRefresh").onclick = () => loadStats(true);
+$("statsSessions").onclick = () => {
+  if (!statsUser) return;
+  channelFilter = statsUser;
+  $("lookup").value = "";
+  $("kind").value = "all";
+  showPage("recordings");
+};
+$("statsBody").onchange = (event) => {
+  if (event.target.id !== "statsMetric") return;
+  statsMetric = event.target.value;
+  renderStats();
+  $("statsMetric").focus();
+  saveRoute();
+};
+$("statsBody").onclick = (event) => {
+  const index = event.target.closest("[data-live]")?.dataset.live;
+  if (index != null) openStatsLive(Number(index));
+};
+// One tooltip for every column; follows hover and keyboard focus.
+function statsTip(event) {
+  const col = event.target.closest?.(".col");
+  const tip = $("statsTip");
+  if (!col) return;
+  tip.textContent = col.dataset.tip;
+  tip.hidden = false;
+  const box = col.getBoundingClientRect();
+  const width = tip.offsetWidth;
+  const left = Math.min(window.innerWidth - width - 8, Math.max(8, box.left + box.width / 2 - width / 2));
+  const bar = col.firstElementChild.getBoundingClientRect();
+  tip.style.left = left + window.scrollX + "px";
+  tip.style.top = Math.min(bar.top, box.bottom - 24) - tip.offsetHeight - 8 + window.scrollY + "px";
+}
+function hideStatsTip(event) {
+  if (event.relatedTarget?.closest?.(".col") === event.target.closest?.(".col")) return;
+  $("statsTip").hidden = true;
+}
+$("statsBody").addEventListener("pointerover", statsTip);
+$("statsBody").addEventListener("focusin", statsTip);
+$("statsBody").addEventListener("pointerout", hideStatsTip);
+$("statsBody").addEventListener("focusout", hideStatsTip);
+
 let switching = false;
 let railTarget;
-const pages = { channels: "library", recordings: "recordingsPage", settings: "settingsPage" };
-const tabs = { channels: "archive", recordings: "recordingsTab", settings: "settingsTab" };
+const pages = { channels: "library", recordings: "recordingsPage", stats: "statsPage", settings: "settingsPage" };
+const tabs = { channels: "archive", recordings: "recordingsTab", stats: "statsTab", settings: "settingsTab" };
 const listing = () => !$("library").hidden || !$("recordingsPage").hidden;
 let listPage = "channels";
 function showLoadingDesk(k) {
@@ -2563,6 +2854,10 @@ function showPage(page) {
     displayChecks();
     window.scrollTo(0, 0);
     icons();
+  } else if (page === "stats") {
+    $("statsTip").hidden = true;
+    loadStats();
+    window.scrollTo(0, 0);
   } else {
     library();
     window.scrollTo(0, 0);
@@ -2607,6 +2902,9 @@ async function selectSession(k, params = null) {
       "trendStep",
       "giftStep",
       "period",
+      "channel",
+      "days",
+      "smetric",
     ])
       params.delete(field);
     params.delete("page");
@@ -2963,6 +3261,11 @@ async function refresh() {
           : "Sẵn sàng";
     if (listing()) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
+    } else if (!$("statsPage").hidden) {
+      statsNav();
+      // A channel being recorded keeps changing; refresh its totals each minute.
+      const recording = state.sessions.some((s) => s.activeId && name(s.id).toLowerCase() === statsUser);
+      if (recording && Date.now() - statsLoadedAt > 60000) loadStats(true);
     } else renderRail();
     if (
       !$("panel").hidden && id &&
@@ -4208,6 +4511,13 @@ function saveRoute(push = false) {
   const recordings = !$("recordingsPage").hidden;
   if (settings) params.set("page", "settings");
   if (recordings) params.set("page", "recordings");
+  const stats = !$("statsPage").hidden;
+  if (stats) {
+    params.set("page", "stats");
+    put("channel", statsUser);
+    put("days", String(statsDays), "0");
+    put("smetric", statsMetric, "coins");
+  }
   const reviewing = !$("panel").hidden && id;
   if (reviewing) {
     params.set("live", id);
@@ -4228,7 +4538,7 @@ function saveRoute(push = false) {
     }
   }
   document.title =
-    (settings ? "Cài đặt" : reviewing ? "@" + name(id) : recordings ? "Đã ghi" : "Kênh") + " · LiveRecorder";
+    (settings ? "Cài đặt" : reviewing ? "@" + name(id) : recordings ? "Đã ghi" : stats ? "Thống kê" + (statsUser ? " @" + statsUser : "") : "Kênh") + " · LiveRecorder";
   const url = location.pathname + (params.size ? "?" + params : "");
   if (url !== location.pathname + location.search)
     window.history[push ? "pushState" : "replaceState"](null, "", url);
@@ -4257,6 +4567,12 @@ async function restoreRoute() {
   $("channelSort").value = params.get("csort") || "default";
   for (const field of ["channelScope", "channelSort"])
     if ($(field).selectedIndex === -1) $(field).selectedIndex = 0;
+  if (params.get("page") === "stats") {
+    statsUser = (params.get("channel") || statsUser).toLowerCase();
+    const days = Number(params.get("days") || 0);
+    statsDays = statsDayOptions.includes(days) ? days : 0;
+    statsMetric = Object.hasOwn(statsMetrics, params.get("smetric")) ? params.get("smetric") : "coins";
+  }
   const key = params.get("live");
   const target =
     key === demo

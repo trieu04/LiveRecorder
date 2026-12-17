@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { channelStats, hoursCovered, reduceRecording } from "../../src/channel-stats.js";
+
+const at = (iso, ms, type, extra = {}) =>
+  JSON.stringify({ at: iso, ms, type, viewers: null, hearts: null, ...extra });
+
+function recording(root, id, lines, csv = "at,ms,viewers,totalHearts\n") {
+  const dir = join(root, id);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "events.jsonl"), lines.join("\n") + "\n");
+  writeFileSync(join(dir, "stats.csv"), csv);
+  return [id, { dir }];
+}
+
+test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người quay lại", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "channel-stats-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  const gift = (iso, ms, extra) => at(iso, ms, "gift", {
+    userId: "1", username: "fan", nickname: "Fan", giftId: "5655", gift: "Rose",
+    diamondsPerGift: 1, groupId: "g1", ...extra,
+  });
+  const index = new Map([
+    recording(root, "host-2026-12-01T13-00-00.000Z-a", [
+      at("2026-12-01T13:00:00.000Z", 0, "connected", { roomId: "77", viewers: 10 }),
+      at("2026-12-01T13:00:01.000Z", 1000, "chat", { userId: "1", username: "fan", viewers: 12 }),
+      // A combo reports growing counts; only the final count is priced.
+      gift("2026-12-01T13:00:02.000Z", 2000, { repeatCount: 1, messageId: "m1" }),
+      gift("2026-12-01T13:00:03.000Z", 3000, { repeatCount: 5, messageId: "m2" }),
+      at("2026-12-01T13:30:00.000Z", 1800000, "sample"),
+    ], "at,ms,viewers,totalHearts\nx,0,10,\nx,1800000,20,\n"),
+    // Reconnect to the same room: joins the first live.
+    recording(root, "host-2026-12-01T13-31-00.000Z-b", [
+      at("2026-12-01T13:31:00.000Z", 0, "connected", { roomId: "77" }),
+      at("2026-12-01T13:31:05.000Z", 5000, "like", { userId: "2", username: "other", likes: 7, viewers: 30 }),
+      at("2026-12-01T14:10:00.000Z", 2340000, "sample"),
+    ]),
+    recording(root, "host-2026-12-03T13-00-00.000Z-c", [
+      at("2026-12-03T13:00:00.000Z", 0, "connected", { roomId: "88" }),
+      at("2026-12-03T13:00:01.000Z", 1000, "chat", { userId: "1", username: "fan" }),
+      gift("2026-12-03T13:00:02.000Z", 2000, { repeatCount: 1, messageId: "m3", groupId: "g2", giftId: "x", gift: "Mystery", diamondsPerGift: 0 }),
+    ]),
+    recording(root, "hostess-2026-12-01T13-00-00.000Z-d", [
+      at("2026-12-01T13:00:00.000Z", 0, "connected", { roomId: "99" }),
+    ]),
+  ]);
+  const stats = await channelStats("Host", index);
+  assert.equal(stats.totals.lives, 2);
+  assert.equal(stats.totals.recordings, 3);
+  const [first, second] = stats.lives;
+  assert.deepEqual(first.ids, ["host-2026-12-01T13-00-00.000Z-a", "host-2026-12-01T13-31-00.000Z-b"]);
+  assert.equal(first.peakViewers, 30);
+  assert.equal(first.averageViewers, 10);
+  assert.equal(first.coins, 5);
+  assert.equal(first.likes, 7);
+  assert.equal(first.people, 2);
+  assert.equal(second.unknown, 1);
+  assert.equal(stats.totals.returning, 1);
+  assert.equal(stats.topGifters[0].username, "fan");
+  assert.equal(stats.topGifters[0].coins, 5);
+  assert.equal(stats.topGifters[0].lives, 2);
+  assert.equal(stats.topGifts[0].name, "Rose");
+  // 13:00–14:10 UTC is 20:00–21:10 in Vietnam.
+  assert.equal(stats.hours[20], 2);
+  assert.equal(stats.hours[21], 1);
+  const recent = await channelStats("host", index, { days: 1 });
+  assert.equal(recent.totals.lives, 0);
+});
+
+test("Bỏ qua dòng hỏng và giữ tổng tim cuối", () => {
+  const data = reduceRecording([
+    at("2026-12-01T00:00:00.000Z", 0, "connected", { roomId: "1", hearts: 10 }),
+    "{broken",
+    at("2026-12-01T00:01:00.000Z", 60000, "like", { likes: 3, hearts: 13, username: "a" }),
+  ]);
+  assert.equal(data.roomId, "1");
+  assert.equal(data.lastHearts, 13);
+  assert.equal(data.counts.like, 1);
+  assert.equal(data.people.get("name:a").likes, 3);
+});
+
+test("Khung giờ qua nửa đêm theo giờ Việt Nam", () => {
+  const hours = hoursCovered(Date.parse("2026-12-01T16:30:00Z"), Date.parse("2026-12-01T17:10:00Z"));
+  assert.deepEqual([...hours], [23, 0]);
+});

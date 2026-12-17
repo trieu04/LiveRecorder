@@ -4693,3 +4693,380 @@ body.reviewing #sessionRail {
 #channelStatus [data-state="onair"][aria-pressed="false"] {
   color: #c3213f;
 }
+
+/* Channel stats */
+.statsFilters {
+  margin-bottom: 14px;
+}
+#statsChannel {
+  min-width: 260px;
+  max-width: 100%;
+}
+#statsSpan {
+  color: var(--muted);
+  font-size: 13px;
+}
+#statsBody[aria-busy="true"] .empty svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.statsTiles {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  margin-bottom: 14px;
+  background: #1c2039;
+  color: white;
+  border-radius: 10px;
+  padding: 14px 0;
+}
+.statsTiles div {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  align-content: start;
+  gap: 4px 7px;
+  padding: 0 16px;
+  border-left: 1px solid #ffffff24;
+  min-width: 0;
+}
+.statsTiles div:first-child {
+  border: 0;
+}
+.statsTiles svg {
+  color: #aba1ff;
+}
+.statsTiles small {
+  color: #d1d6e9;
+}
+.statsTiles strong {
+  grid-column: span 2;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+.statsTiles span {
+  grid-column: span 2;
+  font-size: 12px;
+  color: #aeb4cc;
+}
+.statsCharts {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.statsChart .chartHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.statsChart .chartHead small,
+.statsList p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.statsChart h2 {
+  margin-bottom: 3px;
+}
+.colChart {
+  padding-left: 44px;
+}
+.colPlot {
+  position: relative;
+  height: 190px;
+}
+.colGrid span,
+.colReference {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #eceef4;
+}
+.colGrid small {
+  position: absolute;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.colReference {
+  z-index: 2;
+  border-top: 1.5px dashed #686e85;
+  pointer-events: none;
+}
+.colReference small {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #ffffffd9;
+  font-size: 11px;
+  color: #474c61;
+  font-variant-numeric: tabular-nums;
+}
+.colBars,
+.colAxis {
+  display: flex;
+  gap: 2px;
+}
+.colBars {
+  position: absolute;
+  inset: 0;
+  align-items: stretch;
+}
+.colBars .col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: default;
+}
+.colBars button.col {
+  cursor: pointer;
+}
+.colBars .col:hover,
+.colBars .col:focus-visible {
+  background: #6945ed0f;
+  outline: none;
+}
+.colBars .col:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--p);
+}
+.colBars .col i {
+  display: block;
+  width: min(24px, 72%);
+  border-radius: 4px 4px 0 0;
+  background: var(--p);
+}
+.colBars .col:hover i,
+.colBars .col:focus-visible i {
+  background: #5531d6;
+}
+.colAxis {
+  margin-top: 6px;
+  border-top: 1px solid #cfd2de;
+  padding-top: 5px;
+}
+.colAxis span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  overflow: visible;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#statsTip {
+  position: absolute;
+  z-index: 50;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #1c2039;
+  color: white;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-line;
+  pointer-events: none;
+  box-shadow: 0 4px 14px #1719353d;
+}
+.statsLists {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.statsList h2,
+.statsLives h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.statsList h2 svg,
+.statsLives h2 svg {
+  color: var(--p);
+}
+.statsList ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.statsList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid #f0f1f6;
+  min-width: 0;
+}
+.statsList li:first-child {
+  border-top: 0;
+}
+.statsList .rank {
+  width: 16px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.statsList .avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+}
+.statsList .who,
+.statsList .score {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.statsList .who {
+  flex: 1;
+}
+.statsList .who bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.statsList small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.statsList small a {
+  display: inline;
+  color: inherit;
+  text-decoration: none;
+}
+.statsList small a:hover {
+  color: var(--p);
+  text-decoration: underline;
+}
+.statsList .score {
+  align-items: flex-end;
+  text-align: right;
+  flex: none;
+}
+.statsList .score strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.statsLives h2 em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tableScroll {
+  overflow-x: auto;
+}
+.statsLives table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.statsLives th,
+.statsLives td {
+  padding: 8px 10px;
+  border-top: 1px solid #f0f1f6;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.statsLives thead th {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.statsLives th:first-child {
+  text-align: left;
+}
+.statsLives tbody th {
+  font-weight: 500;
+}
+.statsLives tbody th button {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--p);
+  font-weight: 500;
+  cursor: pointer;
+}
+.statsLives tbody th button:hover {
+  text-decoration: underline;
+}
+.statsLives em.live {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-style: normal;
+  font-size: 11px;
+}
+.statsLives td small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.statsLives tbody tr:hover {
+  background: #f8f8fc;
+}
+@media (max-width: 1150px) {
+  .statsTiles {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 14px;
+  }
+  .statsTiles div:nth-child(4) {
+    border: 0;
+  }
+  .statsLists {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 850px) {
+  .statsCharts {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .statsTiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .statsTiles div:nth-child(odd) {
+    border: 0;
+  }
+  .statsTiles div:nth-child(4) {
+    border-left: 1px solid #ffffff24;
+  }
+  .statsLists {
+    grid-template-columns: 1fr;
+  }
+  #statsChannel {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+}

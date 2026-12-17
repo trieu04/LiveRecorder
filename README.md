@@ -129,6 +129,17 @@ Việc kiểm tra định kỳ có thể bỏ lỡ phần đầu hoặc phiên r
 - Mỗi kênh chạy một tiến trình ghi riêng. Dung lượng, CPU và băng thông tăng theo số kênh.
 - Chạy `node tests/e2e/check-multi.mjs` để kiểm tra giao diện với hai kênh mô phỏng trên máy chủ thử nghiệm riêng. Chạy `node tests/e2e/check-live.mjs` để kiểm tra ghép phiên, chia đoạn và tua qua điểm nối.
 
+## Thống kê theo kênh
+
+Mở tab **Thống kê** hoặc bấm biểu tượng biểu đồ trên thẻ kênh. Chọn kênh và khoảng **7 ngày**, **30 ngày**, **90 ngày** hoặc **Tất cả**. Khoảng thời gian tính theo giờ bắt đầu phiên live.
+
+- Thẻ tổng hợp gồm số phiên live và lần ghi, thời gian ghi, người xem trung bình và đỉnh, tổng xu quà, số người tương tác và số bình luận. Người xem trung bình của kênh lấy trung bình từng phiên theo thời gian ghi.
+- **Theo từng phiên** vẽ một cột cho mỗi phiên theo chỉ số đã chọn, kèm đường trung bình. Bấm cột hoặc giờ bắt đầu trong bảng **Các phiên** để mở phiên trong Phòng xem.
+- **Khung giờ LIVE** đếm số phiên có ghi trong từng giờ theo giờ Việt Nam, giúp chọn giờ hẹn ghi.
+- Các danh sách xếp hạng người tặng quà, quà, người bình luận và người xuất hiện ở nhiều phiên. Người tương tác được nhận diện theo ID TikTok, Sec UID hoặc tên tài khoản, giống Phòng xem.
+
+Số liệu chỉ gồm phần đã ghi, không gồm thời gian LIVE trước khi kết nối hoặc khi mất kết nối. Xu quà dùng cùng cách gộp combo và bảng giá như Phòng xem. Quà chưa rõ giá được đếm riêng. Trang không gửi yêu cầu tới TikTok. Máy chủ web đọc `events.jsonl` và `stats.csv` của các lần ghi và giữ kết quả trong bộ nhớ đến khi tệp thay đổi. Khi kênh đang ghi, trang tự cập nhật mỗi phút. Bấm **Làm mới** để cập nhật ngay.
+
 ## Ổ lưu trữ và xóa phiên
 
 Trong **Cài đặt → Lưu trữ → Nơi lưu**, chọn ổ ngoài, nhập **Thư mục trên ổ** rồi bấm **Lưu cấu hình**. Nhập đường dẫn tính từ gốc ổ, ví dụ `ProgramData/LiveRecorder`. Ứng dụng tự thêm thư mục con `recordings` và hiển thị đường dẫn đầy đủ trước khi lưu.

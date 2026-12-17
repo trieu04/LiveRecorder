@@ -19,6 +19,9 @@
         <button id="recordingsTab">
           <i data-lucide="library"></i>Đã ghi
         </button>
+        <button id="statsTab">
+          <i data-lucide="chart-column"></i>Thống kê
+        </button>
         <button id="dash">
           <i data-lucide="panels-top-left"></i>Phòng xem
         </button>
@@ -196,6 +199,30 @@
         <button id="remove" hidden></button>
       </section>
       <div id="history"></div>
+    </div>
+    <div id="statsPage" hidden>
+      <section class="pageHead">
+        <div>
+          <h1>Thống kê kênh</h1>
+          <small>Tổng hợp các phiên live đã ghi của từng kênh. Chỉ tính phần đã ghi.</small>
+        </div>
+        <div class="pageActions">
+          <button id="statsSessions" type="button" class="border"><i data-lucide="library"></i>Xem phiên đã ghi</button>
+          <button id="statsRefresh" type="button" class="border"><i data-lucide="refresh-cw"></i>Làm mới</button>
+        </div>
+      </section>
+      <div class="filters statsFilters">
+        <select id="statsChannel" aria-label="Kênh"></select>
+        <div id="statsDays" class="segmented" role="group" aria-label="Khoảng thời gian">
+          <button type="button" data-days="7" aria-pressed="false">7 ngày</button>
+          <button type="button" data-days="30" aria-pressed="false">30 ngày</button>
+          <button type="button" data-days="90" aria-pressed="false">90 ngày</button>
+          <button type="button" data-days="0" aria-pressed="true">Tất cả</button>
+        </div>
+        <small id="statsSpan" role="status"></small>
+      </div>
+      <div id="statsBody" aria-live="polite"></div>
+      <div id="statsTip" role="tooltip" hidden></div>
     </div>
     <div id="panel" hidden>
       <div id="loadingDesk" hidden role="status">

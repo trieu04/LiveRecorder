@@ -1165,6 +1165,29 @@ const labels = {
 const multiNode = () => (state.nodes?.length ?? 0) > 1;
 const nodeById = (id) => state.nodes?.find((n) => n.id === id);
 // Data-only and video recordings have separate limits.
+// The machine a channel row belongs to: where it records, else its plan's owner.
+const channelNodeOf = (item) =>
+  item.recording ? state.node?.id : item.remote ? item.remote.node : item.plan?.owner || "";
+// Sessions without a node were recorded here.
+const sessionNode = (s) => s.node || state.node?.id;
+let channelNode = "";
+let libraryNode = "";
+// Options of a machine filter with counts; hidden while only one machine exists.
+function fillNodeSelect(select, value, counts, total) {
+  const nodes = state.nodes ?? [];
+  select.hidden = nodes.length < 2;
+  // Machines not known yet (first load): keep the value from the address.
+  if (!nodes.length) return value;
+  const html = [`<option value="">Mọi máy (${total})</option>`,
+    ...nodes.map((n) => `<option value="${n.id}">${esc(n.name)} (${counts.get(n.id) || 0})</option>`)].join("");
+  if (select.dataset.key !== html) {
+    select.dataset.key = html;
+    select.innerHTML = html;
+  }
+  select.value = value;
+  if (select.selectedIndex === -1) select.value = "";
+  return select.value;
+}
 const nodeLoad = (n) => `${n.jobs}/${n.maxJobs ?? "∞"} dữ liệu · ${n.videoJobs ?? 0}/${n.maxVideo ?? "∞"} hình`;
 const storageSize = (s) => s.totalSize ?? s.size;
 const bytes = (n) =>
@@ -2091,6 +2114,7 @@ function channelHTML(item) {
   }
   const cancel = auto ? "Tắt tự ghi" : "Hủy lịch";
   const actions = [];
+  let move = "";
   if (recording) {
     actions.push(`<button class="end" data-stop="${session.id}" ${session.status === "saving" ? "disabled" : ""}>${icon("square")}Dừng</button>`);
   }
@@ -2099,10 +2123,10 @@ function channelHTML(item) {
   if (plan) {
     actions.push(`<button data-cancel="${key}" aria-label="${cancel} @${key}" ${disabled}>${pending ? "Đang xử lý…" : cancel}</button>`);
     if (multiNode() && plan.owner)
-      actions.push(`<select class="moveNode" data-move="${key}" aria-label="Chuyển lịch @${key} sang máy khác" ${disabled}>
+      move = `<select class="moveNode" data-move="${key}" aria-label="Chuyển lịch @${key} sang máy khác" ${disabled}>
         ${state.nodes.map((n) => `<option value="${n.id}" ${n.id === plan.owner ? "selected" : ""} ${!n.online && n.id !== plan.owner ? "disabled" : ""}>
           ${n.id === plan.owner ? "Máy " : "Chuyển sang "}${esc(n.name)} · ${nodeLoad(n)}${n.online ? "" : " · ngoại tuyến"}</option>`).join("")}
-      </select>`);
+      </select>`;
   } else if (remote) {
     // Already being recorded by another machine.
   } else if (recording) {
@@ -2156,7 +2180,7 @@ function channelHTML(item) {
     <div class="channelConfig" aria-label="Cấu hình">${config.join("")}</div>
     <div class="channelSide">
       <div class="channelTools">${tools}</div>
-      <div class="cardActions">${actions.join("")}</div>
+      <div class="cardControls">${move}<div class="cardActions">${actions.join("")}</div></div>
     </div>`;
   return card;
 }
@@ -2219,7 +2243,13 @@ function renderFavorites(users) {
   // "Đang LIVE" overlaps the other states: a live channel may or may not be recording.
   const statusOk = (item) => channelState === "all" ||
     (channelState === "onair" ? !!item.live?.live : stateOf(item) === channelState);
-  const tagged = searched.filter(matchesTags);
+  const nodeOk = (item) => !channelNode || !multiNode() || channelNodeOf(item) === channelNode;
+  // Machine counts apply every other filter.
+  const nodeCounts = new Map();
+  const beforeNode = searched.filter(matchesTags).filter(statusOk);
+  for (const item of beforeNode) nodeCounts.set(channelNodeOf(item), (nodeCounts.get(channelNodeOf(item)) || 0) + 1);
+  channelNode = fillNodeSelect($("channelNode"), channelNode, nodeCounts, beforeNode.length);
+  const tagged = searched.filter(matchesTags).filter(nodeOk);
   const counts = { all: tagged.length };
   for (const item of tagged) {
     counts[stateOf(item)] = (counts[stateOf(item)] || 0) + 1;
@@ -2228,7 +2258,7 @@ function renderFavorites(users) {
   // Each facet counts with the other filters applied, so numbers predict the result.
   const tagCounts = new Map();
   let untaggedCount = 0;
-  for (const { note } of searched.filter(statusOk)) {
+  for (const { note } of searched.filter(statusOk).filter(nodeOk)) {
     if (!note.tags.length) untaggedCount++;
     for (const tag of note.tags) tagCounts.set(tagKey(tag), (tagCounts.get(tagKey(tag)) || 0) + 1);
   }
@@ -2245,8 +2275,8 @@ function renderFavorites(users) {
         ? (a.session?.started || Infinity) - (b.session?.started || Infinity) ||
           (b.session?.ms || 0) - (a.session?.ms || 0)
         : (b.session?.started || 0) - (a.session?.started || 0)));
+  // Every state stays listed, with 0 when empty, so the tabs never shift.
   const statusHTML = Object.entries(channelStates)
-    .filter(([value]) => value === "all" || counts[value] || value === channelState)
     .map(([value, text]) => `<button type="button" data-state="${value}" aria-pressed="${channelState === value}">${text}<small>${counts[value] || 0}</small></button>`)
     .join("");
   if ($("channelStatus").dataset.key !== statusHTML) {
@@ -2281,14 +2311,14 @@ function renderFavorites(users) {
     const { session, recording } = item;
     // Ticks and live thumbnails update in place, preserving focus and decoded photos.
     const layout = JSON.stringify([{ ...item, session: undefined }, displayName(item.id), ownerPhoto(item.id),
-      state.recorderOnline, [...channelTags],
+      state.recorderOnline, [...channelTags], item.plan && multiNode() && state.nodes.map((n) => [n.id, n.name, n.online, nodeLoad(n)]),
       recording ? [session.id, session.status, session.quality, deadlineText(session)] : session?.id,
       !recording && [session?.thumb, session?.averageViewers, session?.hearts], session?.started]);
     return { ...item, layout };
   });
   syncRows($("favoriteGrid"), items, channelHTML, updateChannel);
   placeLabels();
-  const filtered = !!q || channelState !== "all" || tagFilterOn();
+  const filtered = !!q || channelState !== "all" || tagFilterOn() || !!channelNode;
   $("noChannels").hidden = !!items.length;
   $("clearChannelFilters").hidden = !filtered;
   $("noChannels").firstElementChild.textContent = total
@@ -2369,6 +2399,16 @@ for (const field of ["channelLookup", "channelScope", "channelSort"])
     library();
     saveRoute();
   });
+$("channelNode").onchange = () => {
+  channelNode = $("channelNode").value;
+  library();
+  saveRoute();
+};
+$("nodePick").onchange = () => {
+  libraryNode = $("nodePick").value;
+  library();
+  saveRoute();
+};
 $("channelStatus").onclick = (event) => {
   const value = event.target.closest("[data-state]")?.dataset.state;
   if (!value) return;
@@ -2420,6 +2460,7 @@ $("library").onclick = async (event) => {
       untagged = false;
       channelTags.clear();
       channelState = "all";
+      channelNode = "";
       $("channelLookup").value = "";
     }
     library();
@@ -2547,9 +2588,13 @@ function updateStorage() {
 }
 function library() {
   channelNav();
-  const list = state.sessions.filter(
+  const byChannel = state.sessions.filter(
     (s) => !channelFilter || name(s.id).toLowerCase() === channelFilter,
   );
+  const sessionCounts = new Map();
+  for (const s of byChannel) sessionCounts.set(sessionNode(s), (sessionCounts.get(sessionNode(s)) || 0) + 1);
+  libraryNode = fillNodeSelect($("nodePick"), libraryNode, sessionCounts, byChannel.length);
+  const list = byChannel.filter((s) => !libraryNode || !multiNode() || sessionNode(s) === libraryNode);
   const past = list.filter((s) => !state.active.includes(s.id));
   $("libraryName").textContent = "Đã ghi";
   $("overview").innerHTML = [
@@ -3504,22 +3549,63 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
     $("closeDialog").focus();
     return;
   }
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = submit;
-    if (btn.disabled) return;
+  // Channel and options from the form, or null after showing what is wrong.
+  function readOptions() {
     const mode = form.elements.mode.value;
     const selectedQuality = mode === "video" ? quality.value : mode;
     const adaptive = !$("adaptive").disabled && $("adaptive").checked;
     if (adaptive && !state.supportsAdaptive) {
       $("err").textContent = adaptiveUnavailable;
-      return;
+      return null;
     }
     if (selectedQuality !== "best" && !state.supportsQuality) {
       $("err").textContent =
         "Máy chủ chưa hỗ trợ chọn chất lượng. Khi các phiên đã kết thúc, hãy khởi động lại máy chủ và tải lại trang.";
-      return;
+      return null;
     }
+    const account = recorderAccount();
+    const user = account.match(accountPattern)?.[1];
+    if (!user) {
+      $("err").textContent = invalidChannel;
+      input.focus();
+      return null;
+    }
+    for (const field of [$("interval"), $("previewMinutes")])
+      if (!field.disabled && !field.reportValidity()) return null;
+    return { mode, selectedQuality, adaptive, account, user };
+  }
+  // Keeps the options for this channel without recording now.
+  const saveButton = $("saveRecordConfig");
+  saveButton.hidden = !!plan;
+  saveButton.onclick = async () => {
+    if (saveButton.disabled) return;
+    $("err").textContent = "";
+    const options = readOptions();
+    if (!options) return;
+    const { mode, selectedQuality, adaptive, user } = options;
+    saveButton.disabled = submit.disabled = true;
+    saveButton.querySelector("span").textContent = "Đang lưu…";
+    try {
+      state.recordingSettings = await api("/channel-settings", true, {
+        name: user, quality: selectedQuality, adaptive,
+        interval: $("interval").valueAsNumber, previewMinutes: mode === "none" ? $("previewMinutes").valueAsNumber : undefined,
+      });
+      if (form.isConnected && modal.open) modal.close();
+      library();
+    } catch (err) {
+      if (form.isConnected && modal.open) $("err").textContent = err.message;
+    } finally {
+      saveButton.disabled = submit.disabled = false;
+      saveButton.querySelector("span").textContent = "Lưu";
+    }
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = submit;
+    if (btn.disabled) return;
+    const options = readOptions();
+    if (!options) return;
+    const { mode, selectedQuality, adaptive, account, user } = options;
     if (!state.plans) {
       $("err").textContent =
         "Máy chủ chưa hỗ trợ bộ ghi riêng. Chờ các phiên cũ kết thúc, chạy lại pnpm run web rồi tải lại trang.";
@@ -3533,14 +3619,8 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       if (!field.disabled)
         timingParams.set(key, new Date(field.value).getTime());
     }
-    const account = recorderAccount();
-    const user = account.match(accountPattern)?.[1];
-    if (!user) {
-      $("err").textContent = invalidChannel;
-      input.focus();
-      return;
-    }
     btn.disabled = true;
+    saveButton.disabled = true;
     form.querySelector(".recordFields").inert = true;
     btn.querySelector("span").textContent = plan ? "Đang lưu…" : "Đang bắt đầu…";
     $("err").textContent = "";
@@ -3567,7 +3647,7 @@ function openRecorder(initialChannel, when = "now", plan, readOnly = false) {
       if (form.isConnected && modal.open) {
         $("err").textContent = err.message;
         form.querySelector(".recordFields").inert = false;
-        btn.disabled = false;
+        btn.disabled = saveButton.disabled = false;
         timing();
         if (!plan) input.focus();
       }
@@ -4908,6 +4988,8 @@ function saveRoute(push = false) {
   put("cstate", channelState, "all");
   put("scope", $("channelScope").value, "saved");
   put("csort", $("channelSort").value, "default");
+  put("cnode", channelNode);
+  put("node", libraryNode);
   for (const key of channelTags) params.append("tag", key);
   if (untagged) params.set("untagged", "1");
   if (channelTags.size > 1) put("tagmatch", tagMatch, "any");
@@ -4963,6 +5045,8 @@ async function restoreRoute() {
   for (const field of ["kind", "order"]) readSelect(field, params);
   $("channelLookup").value = params.get("cq") || "";
   channelState = Object.hasOwn(channelStates, params.get("cstate")) ? params.get("cstate") : "all";
+  channelNode = params.get("cnode") || "";
+  libraryNode = params.get("node") || "";
   channelTags.clear();
   for (const key of params.getAll("tag")) if (key) channelTags.add(key);
   untagged = params.get("untagged") === "1" && !channelTags.size;

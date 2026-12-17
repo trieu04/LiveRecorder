@@ -148,6 +148,7 @@
           <option value="saved">Kênh đã lưu</option>
           <option value="all">Tất cả kênh</option>
         </select>
+        <select id="channelNode" aria-label="Lọc theo máy" hidden></select>
         <select id="channelSort" aria-label="Sắp xếp kênh">
           <option value="default">Ghim trước</option>
           <option value="recent">Ghi gần nhất</option>
@@ -187,6 +188,7 @@
               aria-label="Tìm phiên"
           /></label>
           <select id="channelPick" aria-label="Kênh"></select>
+          <select id="nodePick" aria-label="Lọc theo máy" hidden></select>
           <select id="kind" aria-label="Trạng thái">
             <option value="all">Tất cả phiên</option>
             <option value="joined">Đã nối</option>
@@ -638,9 +640,14 @@
           <i data-lucide="hard-drive"></i>
           <div>Nơi lưu<small id="recordDisk"></small></div>
         </div>
-        <button class="primary" type="submit">
-          <i data-lucide="circle-dot"></i><span>Bắt đầu ghi</span>
-        </button>
+        <div class="recordButtons">
+          <button type="button" id="saveRecordConfig" class="border" hidden>
+            <i data-lucide="save"></i><span>Lưu</span>
+          </button>
+          <button class="primary" type="submit">
+            <i data-lucide="circle-dot"></i><span>Bắt đầu ghi</span>
+          </button>
+        </div>
       </footer>
     </form>
   </template>

@@ -368,6 +368,21 @@ const server = createServer(async (req, res) => {
           return send({ error: err.code ? "Không lưu được cấu hình ghi." : err.message }, 400);
         }
       }
+      // Saves a channel's recording options without starting anything.
+      if (path === "/channel-settings") {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 64 * 1024) return send({ error: "Cấu hình quá lớn." }, 413);
+        }
+        try {
+          const { name, ...config } = JSON.parse(body);
+          return send(saveRecordingSettings({ channels: { [String(name ?? "")]: config } }));
+        } catch (err) {
+          return send({ error: err.code ? "Không lưu được cấu hình ghi." : err.message }, 400);
+        }
+      }
       if (path === "/pinned-channels") {
         let body = "";
         req.setEncoding("utf8");

@@ -57,6 +57,19 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-move="alpha"]'));
   assert.match(await row.innerText(), /Máy Mac mini/);
   if (shots) await page.screenshot({ path: join(shots, "sync-channels.png"), fullPage: true });
+  // The machine picker sits on its own line above the actions, as tall as their buttons.
+  const box = (selector) => row.locator(selector).first().boundingBox();
+  const [pick, cancel] = [await box("[data-move]"), await box("[data-cancel]")];
+  assert.equal(Math.round(pick.height), Math.round(cancel.height));
+  assert.ok(pick.y + pick.height <= cancel.y, "machine picker not above the actions");
+  // Machine filter: alpha belongs to the Mac.
+  await page.waitForSelector("#channelNode:not([hidden])");
+  await page.selectOption("#channelNode", osvId);
+  await page.waitForSelector("#noChannels:not([hidden])");
+  assert.match(page.url(), /cnode=/);
+  await page.selectOption("#channelNode", macId);
+  await row.waitFor();
+  await page.selectOption("#channelNode", "");
   // Move the plan to osv from the row.
   await page.selectOption('[data-move="alpha"]', osvId);
   await until(async () => (await mac.get("/sessions")).plans.find((p) => p.name === "alpha")?.ownerName === "osv", { message: "move not applied" });
@@ -68,7 +81,17 @@ try {
   assert.equal(options[0], "Tự chọn theo tải");
   assert.ok(options.some((o) => o.includes("Mac mini")));
   if (shots) await page.screenshot({ path: join(shots, "sync-record.png") });
-  await page.keyboard.press("Escape");
+  // Save a channel's options without recording.
+  assert.ok(await page.isVisible("#saveRecordConfig"));
+  await page.fill("#accounts", "@beta");
+  await page.click('label:has(input[name="mode"][value="audio"])');
+  await page.click("#saveRecordConfig");
+  await until(async () => (await mac.get("/sessions")).recordingSettings?.channels?.beta?.quality === "audio",
+    { message: "channel settings not saved" });
+  assert.ok(!(await osv.get("/sessions")).plans.some((p) => p.name === "beta"));
+  assert.ok(!(await osv.get("/sessions")).active.length);
+  // Saving closes the dialog.
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
 
   // Machine table on the primary's settings page, editable.
   await page.click("#settingsTab");

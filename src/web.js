@@ -802,7 +802,11 @@ const server = createServer(async (req, res) => {
 server.listen(Number(host.split(":")[1]), "127.0.0.1", () =>
   console.log("http://" + host),
 );
+// Open browser connections and timers would keep the process alive: close
+// them and exit. Writes to the databases are synchronous, so none is cut short.
 for (const sig of ["SIGINT", "SIGTERM"])
   process.on(sig, () => {
-    server.close();
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+    setTimeout(() => process.exit(0), 2000).unref();
   });

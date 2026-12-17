@@ -621,6 +621,7 @@ function statsFor(
       1: [],
       2: [],
       3: [],
+      coins: [],
       ...Object.fromEntries(interactionTypes.map((type) => [type, []])),
     },
     gifts = [];
@@ -634,7 +635,8 @@ function statsFor(
     const counts = Object.create(null);
     let peakViewers = null,
       chats = 0,
-      sends = 0;
+      sends = 0,
+      binCoins = 0;
     const until = Math.min(end, start + step * (j + 1));
     while (ptr < rows.length) {
       const at = axisTime(rows[ptr].ms - origin);
@@ -655,9 +657,13 @@ function statsFor(
         gifts.push({ ...e, ms: at - start });
         units += e.repeatCount;
         if (e.coins == null) unknown += e.repeatCount;
-        else coins += e.coins;
+        else {
+          coins += e.coins;
+          binCoins += e.coins;
+        }
       }
     }
+    values.coins.push(binCoins);
     for (const type of interactionTypes) values[type].push(counts[type] ?? 0);
     [peakViewers, hearts, chats, sends].forEach((n, i) => values[i].push(n));
   }
@@ -839,23 +845,30 @@ function render(rows) {
     (p, e) => (e.viewers == null ? p : Math.max(p ?? 0, e.viewers)),
     null,
   );
-  $("cards").innerHTML = [peak, t, counts.chat || 0, counts.gift || 0]
+  const { coins, unknown } = current.giftSummary;
+  const coinValue =
+    unknown && !coins ? fmt(null) : (unknown ? "≥ " : "") + fmt(coins);
+  $("cards").innerHTML = [peak, t, counts.chat || 0, coinValue]
     .map((n, i) => {
-      const a = current.values[i].slice(-18);
+      const a = current.values[i === 3 ? "coins" : i].slice(-18);
       return (
         '<article style="--c:' +
         colors[i] +
         '"><div class="line"><span class="icon">' +
-        icon(["users", "heart", "message-circle", "gift"][i]) +
+        icon(["users", "heart", "message-circle", "coins"][i]) +
         "</span>" +
         [
           "Đỉnh người xem",
           statsRange ? "Tim trong vùng" : "Tổng lượt tim",
           "Bình luận",
-          "Lượt tặng quà",
+          statsRange ? "Xu trong vùng" : "Tổng xu",
         ][i] +
-        '</div><div class="value">' +
-        fmt(n) +
+        '</div><div class="value"' +
+        (i === 3 && unknown
+          ? ' title="' + fmt(unknown) + ' món chưa xác định giá"'
+          : "") +
+        ">" +
+        (typeof n === "string" ? n : fmt(n)) +
         '</div><svg class="spark" viewBox="0 0 118 44" preserveAspectRatio="none">' +
         curve(a, 118, 42, Math.max(...a, 1), i, "s" + i) +
         "</svg></article>"

@@ -430,12 +430,21 @@ function showPerson(e) {
       else likes += Number(row.likes);
     }
   }
+  const team = history.find((row) => row.profile?.fanLevel);
+  // Rank badges come and go during a session, so show the latest one.
+  const rank = history.find((row) => row.profile?.topGifterRank)?.profile
+    .topGifterRank;
+  const entered = history.find((row) => row.enterSource);
   const roles = [
     [p.anchor, "Chủ phòng"],
     [p.moderator, "Quản trị viên"],
     [p.subscriber, "Đăng ký"],
     [p.follower, "Theo dõi chủ phòng"],
     [p.mutual, "Theo dõi lẫn nhau"],
+    [p.giftGiver, "Đã tặng quà cho chủ phòng"],
+    [p.newGifter, "Người tặng quà mới"],
+    [p.guardian, "Guardian"],
+    [p.mystery, "Chế độ bí ẩn"],
     [p.verified, "Đã xác minh"],
   ]
     .filter(([v]) => v)
@@ -449,9 +458,21 @@ function showPerson(e) {
     ["Người theo dõi", p.followers],
     ["Đang theo dõi", p.following],
     ["Cấp tặng quà", p.giftLevel],
+    ["Top tặng quà gần nhất", rank && "#" + rank],
+    [
+      "Vào phòng từ",
+      entered &&
+        [entered.enterSource, entered.enterReason, entered.enterMethod]
+          .filter(Boolean)
+          .join(" · "),
+    ],
     ["Huy hiệu", p.badgeCount],
-    ["Câu lạc bộ", p.fanClub],
-    ["Cấp fan", p.fanLevel],
+    ["Tên đội", p.fanClub],
+    [
+      "Cấp tim đội",
+      p.fanLevel &&
+        p.fanLevel + (team?.profile.fanInactive ? " (chưa kích hoạt)" : ""),
+    ],
     ["Lần đầu", fullAt(history.at(-1).ms)],
     ["Gần nhất", fullAt(history[0].ms)],
     ["Tim đã ghi nhận", counts.like && !missingLikes ? fmt(likes) : null],
@@ -488,7 +509,8 @@ function showPerson(e) {
     const text =
       row.comment ||
       row.pinnedComment ||
-      row.gift ||
+      (row.gift &&
+        row.gift + (row.recipientNickname ? " cho " + row.recipientNickname : "")) ||
       (row.likes != null ? fmt(row.likes) + " tim" : "");
     item.innerHTML =
       "<span>" +
@@ -505,6 +527,26 @@ function showPerson(e) {
     };
     list.append(item);
   }
+}
+
+// Team heart level (TikTok fan club) as the viewer showed it at that moment.
+function teamBadge(p) {
+  if (!p?.fanLevel) return "";
+  const title =
+    "Cấp tim đội " +
+    p.fanLevel +
+    (p.fanClub ? " · " + p.fanClub : "") +
+    (p.fanInactive ? " · chưa kích hoạt" : "");
+  return (
+    '<span class="teamBadge' +
+    (p.fanInactive ? " off" : "") +
+    '" title="' +
+    esc(title).replaceAll('"', "&quot;") +
+    '">' +
+    icon("heart") +
+    esc(p.fanLevel) +
+    "</span>"
+  );
 }
 
 let feedIndex = -1;
@@ -528,6 +570,9 @@ function feed() {
         e.profile?.fanClub,
         e.messageId,
         e.pinnedComment,
+        e.pinnedNickname,
+        e.pinnedUsername,
+        e.recipientNickname,
       ]
         .join(" ")
         .toLowerCase()
@@ -538,7 +583,16 @@ function feed() {
     displayedPeople
       .map((e, j) => {
         const n = e.nickname || e.username || "Ẩn danh";
+        const pinnedBy = e.pinnedNickname || e.pinnedUsername;
         const text =
+          (e.type === "roomPin" &&
+            "Đã ghim " +
+              (pinnedBy ? "tin của " + pinnedBy : "nội dung") +
+              (e.pinnedComment
+                ? ": " + e.pinnedComment
+                : e.pinnedGift
+                  ? ": " + e.pinnedGift
+                  : "")) ||
           e.comment ||
           e.pinnedComment ||
           {
@@ -551,6 +605,7 @@ function feed() {
               (e.gift || "quà") +
               " × " +
               (e.repeatCount || 1) +
+              (e.recipientNickname ? " cho " + e.recipientNickname : "") +
               " · " +
               coinText(e.coins, e.coins == null),
             follow: "Đã theo dõi",
@@ -566,6 +621,7 @@ function feed() {
           '" title="Hồ sơ và lịch sử tương tác">' +
           esc(n) +
           "</button>" +
+          teamBadge(e.profile) +
           '<div class="line" style="--c:' +
           colors[{ chat: 2, like: 1, gift: 3, follow: 4 }[e.type] ?? 0] +
           '">' +

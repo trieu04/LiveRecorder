@@ -860,6 +860,30 @@ button:disabled {
   display: inline;
   overflow-wrap: anywhere;
 }
+.teamBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: #ffe4ec;
+  color: #e5245b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: 1px;
+}
+.row .teamBadge svg {
+  width: 11px;
+  height: 11px;
+  color: inherit;
+  fill: currentColor;
+}
+.teamBadge.off {
+  background: #eff0f6;
+  color: #8a8ca3;
+}
 .personName:hover {
   text-decoration: underline;
 }

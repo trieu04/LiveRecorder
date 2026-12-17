@@ -370,7 +370,7 @@ Quy ước:
 - `unicode61` bỏ dấu nhưng giữ `đ`. Trình nạp và câu tìm đổi `đ` thành `d` trước (`searchText()`), nên "dep" khớp "Đẹp".
 
 - ID 64 bit của TikTok lưu `TEXT` để không mất chính xác trong JavaScript. Thời gian lưu `INTEGER` ms UTC. Trình nạp chuyển `at` và `sourceAt` từ chuỗi ISO, chuyển `followers` và `following` từ chuỗi số.
-- `users.profile` chỉ giữ trường không phụ thuộc kênh. Các cờ `anchor`, `moderator`, `subscriber`, `follower`, `mutual`, `fanClub`, `fanLevel` là quan hệ với một chủ kênh nên ở trong `events.extra`. Không lưu `avatarUrl` vào `extra` vì URL hết hạn sau vài ngày.
+- `users.profile` chỉ giữ trường không phụ thuộc kênh. Các cờ `anchor`, `moderator`, `subscriber`, `follower`, `mutual`, `giftGiver`, `fanClub`, `fanLevel`, `fanInactive`, `topGifterRank`, `newGifter`, `guardian`, `mystery` là quan hệ với một chủ kênh nên ở trong `events.extra`. `giftLevel` và các cờ tim đội đọc từ `badgeList` vì `payGrade.level` và `fansClub` của TikTok luôn rỗng. Không lưu `avatarUrl` vào `extra` vì URL hết hạn sau vài ngày.
 - Bật `PRAGMA foreign_keys = ON` để xóa phiên kéo theo sự kiện và mẫu số liệu.
 
 ### Nạp `events.jsonl`

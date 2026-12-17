@@ -88,3 +88,88 @@ test("Do not merge anonymous viewers by nickname; keep legacy messages", async (
   assert.equal(people[0].userId, "123");
   assert.equal(lines("events.jsonl")[1].comment, "ok");
 });
+
+test("Read the team heart and gift level from TikTok badges", async () => {
+  const { interaction } = await import("../../src/participants.js");
+  const level = (sceneType, level, uri, str) => ({
+    sceneType,
+    privilegeLogExtra: { level: String(level) },
+    combine: { icon: { uri }, str },
+  });
+  const user = (team) => ({
+    id: "1",
+    payGrade: { level: 0 },
+    badgeList: [
+      level(8, 28, "webcast-va/grade_badge_icon_lite_lv25_v1.png", "28"),
+      team,
+    ],
+  });
+  const active = interaction("chat", {
+    user: user(level(10, 36, "webcast-va/fans_badge_icon_lv30_v4.png", "DFAM")),
+  }).profile;
+  assert.equal(active.giftLevel, 28);
+  assert.equal(active.fanLevel, "36");
+  assert.equal(active.fanClub, "DFAM");
+  assert.equal(active.fanInactive, undefined);
+  const grey = interaction("like", {
+    user: user(
+      level(10, 1, "webcast-va/webcast-va-fans_badge_icon_lv1_grey_v1.png", "DFAM"),
+    ),
+  }).profile;
+  assert.equal(grey.fanLevel, "1");
+  assert.equal(grey.fanInactive, true);
+  const none = interaction("chat", { user: { id: "2", badgeList: [] } }).profile;
+  assert.equal(none?.fanLevel, undefined);
+});
+
+test("Keep gift recipients, rank badges, entry source and pin authors", async () => {
+  const { interaction } = await import("../../src/participants.js");
+  const rankLink = "sslocal://webcast_webview_popup?url=x&rank=2&score=3";
+  const gift = interaction("gift", {
+    user: {
+      id: "1",
+      badgeList: [
+        { sceneType: 6, displayType: 1, image: { image: { uri: "top.png" } } },
+        { sceneType: 6, displayType: 4, openweburl: rankLink },
+        { sceneType: 2 },
+        { sceneType: 16 },
+      ],
+    },
+    userIdentity: { isGiftGiverOfAnchor: true },
+    gift: { name: "Rose" },
+    toMemberId: "55",
+    toMemberNickname: "Khách",
+  });
+  assert.equal(gift.recipientId, "55");
+  assert.equal(gift.recipientNickname, "Khách");
+  assert.equal(gift.profile.topGifterRank, 2);
+  assert.equal(gift.profile.giftGiver, true);
+  assert.equal(gift.profile.newGifter, true);
+  assert.equal(gift.profile.guardian, true);
+
+  const member = interaction("member", {
+    user: { id: "2" },
+    clientEnterSource: "homepage_hot-live_cell",
+    clientLiveReason: "rec",
+    clientEnterType: "click",
+  });
+  assert.equal(member.enterSource, "homepage_hot-live_cell");
+  assert.equal(member.enterReason, "rec");
+  assert.equal(member.enterMethod, "click");
+
+  const follow = interaction("follow", { user: { id: "3" }, followCount: "5484" });
+  assert.equal(follow.hostFollowers, 5484);
+
+  const pin = interaction("roomPin", {
+    operator: { id: "9" },
+    displayDuration: "60",
+    socialMessage: {
+      common: { msgId: "77" },
+      user: { id: "4", displayId: "ban", nickname: "Bạn" },
+    },
+  });
+  assert.equal(pin.pinnedMessageId, "77");
+  assert.equal(pin.pinnedUserId, "4");
+  assert.equal(pin.pinnedUsername, "ban");
+  assert.equal(pin.pinSeconds, 60);
+});

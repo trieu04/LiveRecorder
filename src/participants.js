@@ -26,6 +26,28 @@ export function avatarUrl(user = {}) {
   }
 }
 
+// TikTok sends levels and roles as badges, told apart by sceneType:
+// 1 moderator, 2 new gifter, 6 top gifter, 8 gift level, 10 team heart,
+// 12 host, 14 mystery (enigma) viewer, 16 guardian.
+// A grey team heart means the membership is inactive.
+function badges(u) {
+  const out = {};
+  for (const b of u.badgeList ?? []) {
+    const scene = Number(b.sceneType);
+    const uri = b.combine?.icon?.uri ?? b.image?.image?.uri ?? "";
+    const link = b.openweburl || b.combine?.icon?.openWebUrl || "";
+    const rank = identifier(link.match(/[?&]rank=(\d+)/)?.[1]);
+    const prev = out[scene];
+    out[scene] = {
+      level: prev?.level ?? identifier(b.privilegeLogExtra?.level),
+      name: prev?.name ?? (b.combine?.str || undefined),
+      grey: prev?.grey || /_grey/.test(uri),
+      rank: prev?.rank ?? rank,
+    };
+  }
+  return out;
+}
+
 export function interaction(type, data) {
   const question =
     type === "questionNew"
@@ -37,6 +59,10 @@ export function interaction(type, data) {
     question?.user ??
     {};
   const gift = data.gift ?? data.giftDetails;
+  const pinned =
+    type === "roomPin"
+      ? (data.chatMessage ?? data.giftMessage ?? data.socialMessage)
+      : undefined;
   const common = data.common ?? data.event;
   const identity = data.userIdentity ?? {};
   const userId = identifier(
@@ -47,6 +73,8 @@ export function interaction(type, data) {
     data.operatorUserId,
   );
   const username = u.uniqueId || u.displayId || undefined;
+  const badge = badges(u);
+  const team = badge[10];
   const profile = {
     avatarUrl: avatarUrl(u),
     secUid: u.secUid || undefined,
@@ -55,21 +83,34 @@ export function interaction(type, data) {
     followers: u.followInfo?.followerCount,
     following: u.followInfo?.followingCount,
     followStatus: u.followInfo?.followStatus,
-    giftLevel: u.payGrade?.level || undefined,
+    giftLevel: u.payGrade?.level || Number(badge[8]?.level) || undefined,
     fanClub:
-      u.fansClubInfo?.fansClubName || u.fansClub?.data?.clubName || undefined,
-    fanLevel: identifier(u.fansClubInfo?.fansLevel, u.fansClub?.data?.level),
+      u.fansClubInfo?.fansClubName ||
+      u.fansClub?.data?.clubName ||
+      team?.name,
+    fanLevel: identifier(
+      u.fansClubInfo?.fansLevel,
+      u.fansClub?.data?.level,
+      team?.level,
+    ),
+    fanInactive: team?.level && team.grey ? true : undefined,
     badgeCount: u.badgeList?.length || u.badgeImageList?.length || undefined,
-    anchor: identity.isAnchor || undefined,
+    topGifterRank: Number(badge[6]?.rank) || undefined,
+    newGifter: badge[2] ? true : undefined,
+    guardian: badge[16] ? true : undefined,
+    mystery: badge[14] || u.enigmaInfo?.isEnigma ? true : undefined,
+    anchor: identity.isAnchor || (badge[12] ? true : undefined),
     moderator:
       identity.isModeratorOfAnchor ||
       u.userAttr?.isAdmin ||
       u.userAttr?.isSuperAdmin ||
-      undefined,
+      (badge[1] ? true : undefined),
     subscriber:
       identity.isSubscriberOfAnchor ||
       u.subscribeInfo?.isSubscribedToAnchor ||
+      u.isSubscribe ||
       undefined,
+    giftGiver: identity.isGiftGiverOfAnchor || undefined,
     follower: identity.isFollowerOfAnchor || undefined,
     mutual: identity.isMutualFollowingWithAnchor || undefined,
   };
@@ -95,7 +136,8 @@ export function interaction(type, data) {
     giftId: identifier(data.giftId, gift?.id),
     gift: gift?.giftName || gift?.name || gift?.describe || undefined,
     diamondsPerGift: gift?.diamondCount,
-    recipientId: identifier(data.toUser?.id),
+    recipientId: identifier(data.toUser?.id, data.toMemberId),
+    recipientNickname: data.toUser?.nickname || data.toMemberNickname || undefined,
     groupId: identifier(data.groupId),
     repeatCount: data.repeatCount,
     repeatEnd: data.repeatEnd,
@@ -105,14 +147,27 @@ export function interaction(type, data) {
     subMonth: data.subMonth,
     memberCount: data.memberCount,
     enterType: data.enterType,
+    enterSource: data.clientEnterSource || undefined,
+    enterReason: data.clientLiveReason || undefined,
+    enterMethod: data.clientEnterType || undefined,
+    hostFollowers:
+      type === "follow" ? Number(data.followCount) || undefined : undefined,
     emotes: (data.emoteList ?? data.emotes)
       ?.map((e) => e.emoteId ?? e.emote?.emoteId)
       .filter(Boolean),
     pinnedMessageId: identifier(
       data.chatMessage?.common?.msgId,
       data.giftMessage?.common?.msgId,
+      data.socialMessage?.common?.msgId,
+      data.pinMsgId,
     ),
     pinnedComment: data.chatMessage?.content,
+    pinnedUserId: identifier(pinned?.user?.id, pinned?.user?.idStr),
+    pinnedUsername: pinned?.user?.uniqueId || pinned?.user?.displayId || undefined,
+    pinnedNickname: pinned?.user?.nickname || undefined,
+    pinnedGift:
+      data.giftMessage?.gift?.giftName || data.giftMessage?.gift?.name || undefined,
+    pinSeconds: Number(data.displayDuration) || undefined,
   };
 }
 

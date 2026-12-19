@@ -25,7 +25,7 @@ import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
 import { statsAverage } from "./analysis.js";
 import { RAW, interactionsFile, readInteractions, readPlainOrPacked } from "./interactions.js";
-import { channelStats } from "./channel-stats.js";
+import { channelStats, marketStats } from "./channel-stats.js";
 const scanning = new Set();
 const preparing = new Set();
 const failed = new Set();
@@ -342,7 +342,7 @@ const server = createServer(async (req, res) => {
     }
     const snapshot =
       req.method === "POST" ||
-      ["/sessions", "/data", "/live.m3u8", "/channel-stats"].includes(path)
+      ["/sessions", "/data", "/live.m3u8", "/channel-stats", "/market-stats"].includes(path)
         ? await requestManager("list")
         : { jobs: [] };
     const jobs = new Map(snapshot.jobs.map((job) => [job.id, job]));
@@ -647,15 +647,20 @@ const server = createServer(async (req, res) => {
         return send({ error: e.message }, 400);
       }
     }
-    if (path === "/channel-stats") {
+    if (path === "/channel-stats" || path === "/market-stats") {
       const user = url.searchParams.get("user");
-      if (!/^\w[\w.]{0,63}$/.test(user ?? "")) return send({}, 400);
+      if (path === "/channel-stats" && !/^\w[\w.]{0,63}$/.test(user ?? "")) return send({}, 400);
       const days = Number(url.searchParams.get("days") ?? 0);
       if (!Number.isSafeInteger(days) || days < 0 || days > 3650) return send({}, 400);
       events ??= openEvents();
-      return send(await channelStats(user, sessionIndex(), {
-        days, active: new Set(jobs.keys()), db: events, nodeId: localNode().id,
-      }));
+      // Coverage reads this machine's LIVE checks; other machines' arrive by sync.
+      try {
+        ingestSystem(events, localNode().id, systemFile());
+      } catch {}
+      const options = { days, active: new Set(jobs.keys()), db: events, nodeId: localNode().id };
+      return send(path === "/market-stats"
+        ? await marketStats(sessionIndex(), options)
+        : await channelStats(user, sessionIndex(), options));
     }
     if (path === "/comments" && req.method === "GET") {
       const q = url.searchParams.get("q") ?? "";

@@ -254,24 +254,157 @@ export function summarize(groups, { since = 0, active = new Set() } = {}) {
   };
 }
 
-// index: id -> { dir, disk }. Recording IDs start with the account name and a dash.
-// Lines the recorder has not copied into events.sqlite yet are read first.
-export async function channelStats(user, index, { days = 0, active = new Set(), db, nodeId } = {}) {
-  const prefix = user.toLowerCase() + "-";
-  const ids = [...index.keys()].filter((id) => id.toLowerCase().startsWith(prefix) &&
-    /^\d{4}-/.test(id.slice(prefix.length)));
+// recordingData of a recording changes only when more lines arrive, the live
+// ends, or a recording of the same room is added or removed (duplicates).
+const dataCache = new WeakMap();
+function cachedData(db, rec) {
+  const rooms = rec.room_id ? db.get("SELECT count(*) AS n FROM recordings WHERE room_id = ?", rec.room_id).n : 0;
+  const key = `${rec.ingested_lines}:${rec.ended}:${rec.max_ms}:${rooms}`;
+  let cache = dataCache.get(db);
+  if (!cache) dataCache.set(db, (cache = new Map()));
+  const hit = cache.get(rec.id);
+  if (hit?.key === key) return hit.data;
+  const data = recordingData(db, rec.id, { dedupe: true, names: false });
+  cache.set(rec.id, { key, data });
+  return data;
+}
+
+// index: id -> { dir, disk }. Lines the recorder has not copied into
+// events.sqlite yet are read first.
+async function recordingItems(ids, index, { db, nodeId }) {
   const items = [];
   for (const id of ids) {
     // Archived sessions (primary) were stored as they arrived.
     const { dir, disk = "", node: owner = nodeId } = index.get(id);
     // A disk read error keeps what was stored before.
     if (disk !== "archive") await ingest(db, { nodeId: owner, dir, disk }).catch(() => null);
-    const rec = db.get("SELECT id FROM recordings WHERE node_id = ? AND folder = ?", owner, id);
-    const data = rec && recordingData(db, rec.id, { dedupe: true, names: false });
+    const rec = db.get(`SELECT id, room_id, ingested_lines, ended, max_ms FROM recordings
+      WHERE node_id = ? AND folder = ?`, owner, id);
+    const data = rec && cachedData(db, rec);
     if (data && Number.isFinite(data.started)) items.push({ id, data });
   }
-  const since = days > 0 ? Date.now() - days * day : 0;
+  return items;
+}
+
+// Recording IDs start with the account name, a dash and the start date.
+export function folderChannel(id) {
+  return /^([\w.]+)-\d{4}-/.exec(id)?.[1].toLowerCase() ?? null;
+}
+
+// A LIVE check found the channel on air. It belongs to a recorded live when it
+// falls inside one, or within a check round before or after it (the plan
+// check that started the recording, a check just after a manual stop).
+const checkSlack = 20 * 60000;
+// Uncovered on-air checks closer than this belong to the same missed live.
+const missedGap = 45 * 60000;
+
+// How many lives the checks saw and how many of them were recorded. Only
+// counts from the first check in the period, since older lives were never
+// checked. null when no check has seen the channel on air.
+export function coverage(lives, checks, since = 0, now = Date.now()) {
+  const inRange = checks.filter((c) => c.at >= since).sort((a, b) => a.at - b.at);
+  if (!inRange.length) return null;
+  const from = inRange[0].at;
+  const spans = lives.map((l) => [l.started - checkSlack, (l.ended ?? now) + checkSlack]);
+  let missed = 0, last = -Infinity, lastSeen = null;
+  for (const c of inRange) {
+    if (!c.live) continue;
+    if (spans.some(([a, b]) => c.at >= a && c.at <= b)) continue;
+    if (c.at - last > missedGap) missed++;
+    last = c.at;
+    lastSeen = c.at;
+  }
+  const recorded = lives.filter((l) => (l.ended ?? now) >= from).length;
+  if (!recorded && !missed) return null;
+  return { recorded, missed, from, lastMissed: lastSeen };
+}
+
+// LIVE checks of every machine since a time, by channel. One channel or all.
+function checksOf(db, since, channel = null) {
+  const byChannel = new Map();
+  const rows = channel
+    ? db.all("SELECT channel, at, data FROM system_events WHERE type = 'check' AND channel = ? AND at >= ?", channel, since)
+    : db.all("SELECT channel, at, data FROM system_events WHERE type = 'check' AND at >= ?", since);
+  for (const row of rows) {
+    let live = false;
+    try {
+      live = JSON.parse(row.data)?.live === true;
+    } catch {}
+    if (!byChannel.has(row.channel)) byChannel.set(row.channel, []);
+    byChannel.get(row.channel).push({ at: row.at, live });
+  }
+  return byChannel;
+}
+
+export async function channelStats(user, index, { days = 0, active = new Set(), db, nodeId, now = Date.now() } = {}) {
+  const key = user.toLowerCase();
+  const ids = [...index.keys()].filter((id) => folderChannel(id) === key);
+  const items = await recordingItems(ids, index, { db, nodeId });
+  const since = days > 0 ? now - days * day : 0;
   const stats = summarize(groupLives(items), { since, active });
   fillNames(db, [stats.topGifters, stats.topChatters, stats.topLoyal]);
-  return { user: user.toLowerCase(), days, ...stats };
+  const seen = coverage(stats.lives, checksOf(db, since, key).get(key) ?? [], since, now);
+  return { user: key, days, ...stats, coverage: seen };
+}
+
+const perHour = (value, ms) => (ms > 0 && Number.isFinite(value) ? value / (ms / hour) : null);
+
+// One row per channel for the market table: every channel with a recorded
+// live in the period, and channels the checks saw on air but never recorded.
+export async function marketStats(index, { days = 0, active = new Set(), db, nodeId, now = Date.now() } = {}) {
+  const since = days > 0 ? now - days * day : 0;
+  const byChannel = new Map();
+  for (const id of index.keys()) {
+    const channel = folderChannel(id);
+    if (!channel) continue;
+    if (!byChannel.has(channel)) byChannel.set(channel, []);
+    byChannel.get(channel).push(id);
+  }
+  const checks = checksOf(db, since);
+  const rows = [];
+  for (const [channel, ids] of byChannel) {
+    const items = await recordingItems(ids, index, { db, nodeId });
+    const { totals: t, lives } = summarize(groupLives(items), { since, active });
+    const seen = coverage(lives, checks.get(channel) ?? [], since, now);
+    if (!t.lives && !seen?.missed) continue;
+    rows.push({
+      channel,
+      lives: t.lives,
+      recordings: t.recordings,
+      ms: t.ms,
+      averageViewers: t.averageViewers,
+      peakViewers: t.peakViewers,
+      coins: t.coins,
+      unknown: t.unknown,
+      gifters: t.gifters,
+      people: t.people,
+      returning: t.returning,
+      chat: t.counts.chat,
+      follows: t.counts.follow,
+      coinsPerHour: perHour(t.coins, t.ms),
+      chatPerHour: perHour(t.counts.chat, t.ms),
+      followsPerHour: perHour(t.counts.follow, t.ms),
+      returningRate: t.lives > 1 && t.people ? t.returning / t.people : null,
+      active: lives.some((l) => l.active),
+      first: t.first,
+      last: t.last,
+      trend: lives.map((l) => ({ started: l.started, averageViewers: l.averageViewers })),
+      coverage: seen,
+    });
+    byChannel.delete(channel);
+  }
+  // Channels seen on air by the checks that have no recording at all.
+  for (const [channel, list] of checks) {
+    if (rows.some((r) => r.channel === channel) || byChannel.has(channel)) continue;
+    const seen = coverage([], list, since, now);
+    if (!seen?.missed) continue;
+    rows.push({
+      channel, lives: 0, recordings: 0, ms: 0, averageViewers: null, peakViewers: null,
+      coins: 0, unknown: 0, gifters: 0, people: 0, returning: 0, chat: 0, follows: 0,
+      coinsPerHour: null, chatPerHour: null, followsPerHour: null, returningRate: null,
+      active: false, first: null, last: null, trend: [], coverage: seen,
+    });
+  }
+  const firstCheck = db.get("SELECT min(at) AS at FROM system_events WHERE type = 'check'")?.at ?? null;
+  return { days, channels: rows, checksSince: firstCheck };
 }

@@ -1630,7 +1630,7 @@ function historyHTML(s) {
     ${cardPreview(s, badge(s))}
     <div class="cardDetails">
       <div class="cardLine">${icon("calendar-days")}${stamp(s)}</div>
-      <div class="facts">${icon("layers-3")}${type} ${icon("users")}Đỉnh ${fmt(s.viewers)}
+      <div class="facts">${icon("layers-3")}${type} ${icon("users")}${fmt(s.viewers)}
         <small>${bytes(storageSize(s))}</small></div>
       ${s.roomId ? `<small class="roomNumber">Phòng ${esc(s.roomId)}</small>` : ""}
       ${s.nodeName ? `<small class="nodeName">${icon("server")}Ghi trên ${esc(s.nodeName)}</small>` : ""}
@@ -2909,6 +2909,13 @@ let statsUser = "",
   commentRequest = 0,
   commentTimer,
   viewerRequest = 0;
+// Market view: every channel side by side, narrowed to one label.
+let statsView = "channel",
+  marketData = null,
+  marketRequest = 0,
+  marketSegment = "",
+  marketSort = "averageViewers",
+  marketAsc = false;
 const statsDayOptions = [7, 30, 90, 0];
 const compact = new Intl.NumberFormat("vi-VN", { notation: "compact", maximumFractionDigits: 1 });
 const statsMetrics = {
@@ -2938,6 +2945,19 @@ function statsChannels() {
   return [...users].sort((a, b) => b[1].last - a[1].last);
 }
 function statsNav() {
+  const market = statsView === "market";
+  for (const button of $("statsView").querySelectorAll("[data-view]"))
+    button.setAttribute("aria-pressed", String(button.dataset.view === statsView));
+  $("statsTitle").textContent = market ? "Thị trường" : "Thống kê kênh";
+  $("statsLead").textContent = market
+    ? "So sánh các kênh đã ghi trong một phân khúc nhãn. Chỉ số theo giờ tính trên thời lượng đã ghi."
+    : "Tổng hợp các phiên live đã ghi của từng kênh. Chỉ tính phần đã ghi.";
+  $("statsChannel").hidden = market;
+  $("statsSegment").hidden = !market;
+  $("statsSessions").hidden = market;
+  $("statsRailTitle").textContent = market ? "Phân khúc" : "Kênh";
+  $("statsRailSearch").placeholder = market ? "Tìm nhãn…" : "Tìm kênh…";
+  $("statsRailSearch").setAttribute("aria-label", market ? "Tìm nhãn" : "Tìm kênh");
   const channels = statsChannels();
   if (channels.length && !channels.some(([user]) => user === statsUser)) statsUser = channels[0][0];
   const html = channels
@@ -2949,7 +2969,8 @@ function statsNav() {
     pick.innerHTML = html;
   }
   pick.value = statsUser;
-  renderStatsRail(channels);
+  if (market) renderSegmentRail();
+  else renderStatsRail(channels);
   for (const button of $("statsDays").querySelectorAll("[data-days]"))
     button.setAttribute("aria-pressed", String(Number(button.dataset.days) === statsDays));
   $("statsSessions").disabled = !statsUser;
@@ -2978,8 +2999,10 @@ function renderStatsRail(channels = statsChannels()) {
   $("statsRailCount").textContent = channels.length;
   $("statsRailEmpty").hidden = !channels.length || !!shown.length;
 }
-$("statsRailSearch").oninput = () => renderStatsRail();
+$("statsRailSearch").oninput = () => (statsView === "market" ? renderSegmentRail() : renderStatsRail());
 $("statsRail").onclick = (event) => {
+  const segment = event.target.closest("[data-segment]")?.dataset.segment;
+  if (segment != null) return pickSegment(segment);
   const user = event.target.closest("[data-stats-pick]")?.dataset.statsPick;
   if (!user || user === statsUser) return;
   statsUser = user;
@@ -2987,6 +3010,7 @@ $("statsRail").onclick = (event) => {
   saveRoute();
 };
 async function loadStats(force = false) {
+  if (statsView === "market") return loadMarket(force);
   statsNav();
   if (!statsUser) {
     statsData = null;
@@ -3005,17 +3029,17 @@ async function loadStats(force = false) {
   }
   try {
     const data = await api("/channel-stats?user=" + encodeURIComponent(statsUser) + "&days=" + statsDays);
-    if (request !== statsRequest) return;
+    if (request !== statsRequest || statsView !== "channel") return;
     statsData = { ...data, key };
     statsLoadedAt = Date.now();
     renderStats();
   } catch (error) {
-    if (request !== statsRequest) return;
+    if (request !== statsRequest || statsView !== "channel") return;
     statsData = null;
     $("statsBody").innerHTML = `<article class="empty">${icon("triangle-alert")}<h2>Không tải được thống kê</h2><small>${esc(error.message === "Không tải được phiên" ? "Kiểm tra máy chủ web và ổ lưu trữ." : error.message)}</small></article>`;
     icons();
   } finally {
-    if (request === statsRequest) $("statsBody").removeAttribute("aria-busy");
+    if (request === statsRequest && statsView === "channel") $("statsBody").removeAttribute("aria-busy");
   }
 }
 // Clean axis steps: 1, 2, 2.5 or 5 times a power of ten, never below one.
@@ -3080,13 +3104,17 @@ function renderStats() {
     return;
   }
   const lives = data.lives;
+  const seen = data.coverage?.recorded + data.coverage?.missed ? data.coverage : null;
   const tiles = [
-    ["radio", "Phiên live", fmt(t.lives), t.recordings > t.lives ? fmt(t.recordings) + " lần ghi" : "Mỗi phiên một lần ghi"],
+    ["radio", "Phiên live", fmt(t.lives), seen
+      ? `Đã ghi ${fmt(seen.recorded)}/${fmt(seen.recorded + seen.missed)} phiên thấy LIVE`
+      : t.recordings > t.lives ? fmt(t.recordings) + " lần ghi" : "Mỗi phiên một lần ghi"],
     ["clock-3", "Thời gian ghi", hoursText(t.ms), "Trung bình " + hoursText(t.ms / t.lives) + " mỗi phiên"],
     ["users", "Người xem trung bình", fmt(t.averageViewers), "Đỉnh " + fmt(t.peakViewers)],
-    ["gift", "Xu quà", coinText(t.coins, t.unknown), fmt(t.units) + " món · " + fmt(t.gifters) + " người tặng"],
+    ["gift", "Xu quà", coinText(t.coins, t.unknown),
+      (t.unknown ? "≥ " : "") + rate(perHourOf(t.coins, t.ms)) + " xu/giờ · " + fmt(t.gifters) + " người tặng"],
     ["user-check", "Người tương tác", fmt(t.people), fmt(t.returning) + " người có mặt từ 2 phiên"],
-    ["message-circle", "Bình luận", fmt(t.counts.chat), fmt(t.likes) + " tim quan sát được"],
+    ["message-circle", "Bình luận", fmt(t.counts.chat), rate(perHourOf(t.counts.chat, t.ms)) + "/giờ · " + fmt(t.likes) + " tim"],
   ]
     .map(([symbol, label, value, detail]) => `<div>${icon(symbol)}<small>${label}</small><strong>${value}</strong><span>${detail}</span></div>`)
     .join("");
@@ -3177,6 +3205,238 @@ function openStatsLive(index) {
   const session = state.sessions.find((s) => sourcesOf(s).some((p) => live.ids.includes(p.id)));
   selectSession(session?.id ?? live.id);
 }
+// MARKET
+const hourMs = 3600000;
+// Below this a channel is listed but not ranked: one lucky live is not a lead.
+const rankLives = 2;
+const rankMs = hourMs;
+const untaggedSegment = "_untagged";
+const rate = (v) => (v == null || !Number.isFinite(v) ? "—"
+  : v >= 100 ? fmt(Math.round(v)) : v.toLocaleString("vi-VN", { maximumFractionDigits: 1 }));
+const percent = (v) => (v == null || !Number.isFinite(v) ? "—" : Math.round(v * 100) + "%");
+const perHourOf = (value, ms) => (ms > 0 ? value / (ms / hourMs) : null);
+const coverageRate = (c) => (c && c.recorded + c.missed ? c.recorded / (c.recorded + c.missed) : null);
+const ranks = (r) => r.lives >= rankLives && r.ms >= rankMs;
+function median(values) {
+  const list = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!list.length) return null;
+  const mid = list.length >> 1;
+  return list.length % 2 ? list[mid] : Math.round((list[mid - 1] + list[mid]) / 2);
+}
+function inSegment(row, segment = marketSegment) {
+  if (!segment) return true;
+  const tags = noteOf(row.channel).tags.map(tagKey);
+  return segment === untaggedSegment ? !tags.length : tags.includes(segment);
+}
+// Labels of the channels in the market data, most used first.
+function marketSegments() {
+  const rows = marketData?.channels ?? [];
+  const tags = new Map();
+  let untagged = 0;
+  for (const row of rows) {
+    const list = noteOf(row.channel).tags;
+    if (!list.length) untagged++;
+    for (const tag of list) {
+      const entry = tags.get(tagKey(tag)) ?? { key: tagKey(tag), tag, count: 0 };
+      entry.count++;
+      tags.set(tagKey(tag), entry);
+    }
+  }
+  return [
+    { key: "", label: "Tất cả kênh", count: rows.length },
+    ...[...tags.values()]
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "vi"))
+      .map(({ key, tag, count }) => ({ key, label: tag, count, tag })),
+    ...(untagged ? [{ key: untaggedSegment, label: "Chưa gắn nhãn", count: untagged }] : []),
+  ];
+}
+function segmentLabel() {
+  return marketSegments().find((s) => s.key === marketSegment)?.label
+    ?? allTags().find((t) => tagKey(t.tag) === marketSegment)?.tag ?? marketSegment;
+}
+function renderSegmentRail() {
+  const segments = marketSegments();
+  const q = fold($("statsRailSearch").value.trim());
+  const shown = segments.filter((s) => !q || !s.key || fold(s.label).includes(q));
+  const html = shown
+    .map((s) => `<button type="button" data-segment="${attr(s.key)}" ${s.key === marketSegment ? 'aria-current="page"' : ""}>
+        ${s.tag ? `<span class="segmentDot ${tagTone(s.tag)}" aria-hidden="true"></span>` : icon(s.key ? "tag" : "layers")}
+        <span class="railText"><span>${esc(s.label)}</span></span><em>${fmt(s.count)}</em></button>`)
+    .join("");
+  const list = $("statsRailList");
+  if (list.dataset.key !== html) {
+    list.dataset.key = html;
+    list.innerHTML = html;
+    icons();
+  }
+  $("statsRailCount").textContent = segments.length - 1;
+  $("statsRailEmpty").hidden = !!shown.length;
+  const options = segments
+    .map((s) => `<option value="${attr(s.key)}">${esc(s.label)} (${fmt(s.count)} kênh)</option>`)
+    .join("");
+  const pick = $("statsSegment");
+  if (pick.dataset.key !== options) {
+    pick.dataset.key = options;
+    pick.innerHTML = options;
+  }
+  pick.value = marketSegment;
+}
+function pickSegment(segment) {
+  if (segment === marketSegment) return;
+  marketSegment = segment;
+  statsNav();
+  if (marketData) renderMarket();
+  saveRoute();
+}
+async function loadMarket(force = false) {
+  statsNav();
+  const key = String(statsDays);
+  if (!force && marketData?.key === key) return renderMarket();
+  const request = ++marketRequest;
+  if (marketData?.key !== key) {
+    $("statsBody").setAttribute("aria-busy", "true");
+    $("statsBody").innerHTML = `<article class="empty">${icon("loader-circle")}<h2>Đang tổng hợp…</h2><small>Đọc nhật ký mọi kênh đã ghi. Lần đầu có thể mất vài giây.</small></article>`;
+    icons();
+  }
+  try {
+    const data = await api("/market-stats?days=" + statsDays);
+    if (request !== marketRequest || statsView !== "market") return;
+    marketData = { ...data, key };
+    statsLoadedAt = Date.now();
+    // A label removed since the link was saved falls back to every channel.
+    if (marketSegment && !marketSegments().some((s) => s.key === marketSegment)) marketSegment = "";
+    statsNav();
+    renderMarket();
+  } catch (error) {
+    if (request !== marketRequest || statsView !== "market") return;
+    marketData = null;
+    $("statsBody").innerHTML = `<article class="empty">${icon("triangle-alert")}<h2>Không tải được thị trường</h2><small>${esc(error.message)}</small></article>`;
+    icons();
+  } finally {
+    if (request === marketRequest && statsView === "market") $("statsBody").removeAttribute("aria-busy");
+  }
+}
+const marketColumns = [
+  { key: "lives", label: "Phiên", title: "Số phiên live đã ghi trong khoảng thời gian", value: (r) => r.lives, text: (r) => fmt(r.lives) },
+  { key: "ms", label: "Giờ ghi", title: "Tổng thời lượng đã ghi", value: (r) => r.ms, text: (r) => (r.ms ? hoursText(r.ms) : "—") },
+  { key: "averageViewers", label: "Người xem TB", title: "Người xem trung bình theo thời gian, gộp mọi phiên", value: (r) => r.averageViewers, text: (r) => fmt(r.averageViewers) },
+  { key: "peakViewers", label: "Đỉnh", title: "Số người xem cao nhất từng thấy", value: (r) => r.peakViewers, text: (r) => fmt(r.peakViewers) },
+  {
+    key: "coinsPerHour", label: "Xu/giờ", title: "Xu quà trên mỗi giờ đã ghi",
+    value: (r) => r.coinsPerHour,
+    text: (r) => (r.coinsPerHour == null ? "—" : (r.unknown ? "≥ " : "") + rate(r.coinsPerHour)),
+    sub: (r) => (r.lives ? coinText(r.coins, r.unknown) : ""),
+  },
+  { key: "chatPerHour", label: "Bình luận/giờ", title: "Bình luận trên mỗi giờ đã ghi", value: (r) => r.chatPerHour, text: (r) => rate(r.chatPerHour) },
+  { key: "followsPerHour", label: "Theo dõi/giờ", title: "Lượt theo dõi mới trên mỗi giờ đã ghi", value: (r) => r.followsPerHour, text: (r) => rate(r.followsPerHour) },
+  {
+    key: "returningRate", label: "Quay lại", title: "Phần người tương tác có mặt từ 2 phiên trở lên. Cần ít nhất 2 phiên",
+    value: (r) => r.returningRate, text: (r) => percent(r.returningRate),
+  },
+  {
+    key: "coverage", label: "Độ phủ", title: "Phiên đã ghi trên số phiên mà lần kiểm tra LIVE thấy kênh đang LIVE",
+    value: (r) => coverageRate(r.coverage),
+    text: (r) => (r.coverage ? `${r.coverage.recorded}/${r.coverage.recorded + r.coverage.missed}` : "—"),
+    sub: (r) => (r.coverage?.missed ? "Lỡ " + fmt(r.coverage.missed) : ""),
+    warn: (r) => r.coverage?.missed > 0,
+  },
+];
+function sortMarket(rows) {
+  const column = marketColumns.find((c) => c.key === marketSort) ?? marketColumns[2];
+  return rows.sort((a, b) => {
+    const x = column.value(a), y = column.value(b);
+    const known = (v) => v != null && Number.isFinite(v);
+    if (!known(x) || !known(y)) return known(x) ? -1 : known(y) ? 1 : a.channel.localeCompare(b.channel);
+    return (marketAsc ? x - y : y - x) || a.channel.localeCompare(b.channel);
+  });
+}
+// Average viewers of each live, oldest first, on a zero-based scale.
+function sparkline(row) {
+  const points = row.trend.filter((p) => Number.isFinite(p.averageViewers)).slice(-12);
+  if (!points.length) return "—";
+  const w = 96, h = 26;
+  const max = Math.max(...points.map((p) => p.averageViewers)) || 1;
+  const x = (i) => (points.length === 1 ? w / 2 : 3 + (i * (w - 6)) / (points.length - 1));
+  const y = (v) => h - 3 - (v / max) * (h - 6);
+  const coords = points.map((p, i) => [x(i).toFixed(1), y(p.averageViewers).toFixed(1)]);
+  const [lx, ly] = coords.at(-1);
+  const tip = "Người xem TB từng phiên\n" + points.map((p) => `${dayLabel(p.started)}: ${fmt(p.averageViewers)}`).join("\n");
+  return `<span class="col trendSpark" tabindex="0" data-tip="${attr(tip)}" aria-label="${attr(tip.replaceAll("\n", ". "))}"><svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">
+    ${points.length > 1 ? `<polyline points="${coords.map((c) => c.join(",")).join(" ")}"/>` : ""}<circle cx="${lx}" cy="${ly}" r="2.5"/></svg></span>`;
+}
+function marketRow(row, rank) {
+  const label = displayName(row.channel);
+  const tags = noteOf(row.channel).tags.map((tag) => `<span class="tag ${tagTone(tag)}">${esc(tag)}</span>`).join("");
+  const who = `${ownerAvatar(row.channel)}<span class="railText"><span>${label ? esc(label) : "@" + esc(row.channel)}</span>
+    <small>${row.active ? '<i class="liveDot"></i>Đang ghi · ' : ""}${label ? "@" + esc(row.channel) : row.lives ? "" : "Chưa ghi phiên nào"}</small></span>`;
+  // A channel with no recording has no channel page to open.
+  const name = row.lives || row.recordings
+    ? `<button type="button" class="marketChannel" data-stats-channel="${attr(row.channel)}" title="Mở thống kê @${attr(row.channel)}">${who}</button>`
+    : `<span class="marketChannel">${who}</span>`;
+  const cells = marketColumns
+    .map((c) => `<td${c.key === marketSort ? ' class="sorted"' : ""}${c.warn?.(row) ? ' data-warn=""' : ""}>${c.text(row)}${c.sub?.(row) ? `<small>${c.sub(row)}</small>` : ""}</td>`)
+    .join("");
+  return `<tr${rank == null ? ' class="thin"' : ""}><th scope="row"><div class="marketWho"><span class="rank">${rank ?? "–"}</span>${name}</div>${tags ? `<span class="tags">${tags}</span>` : ""}</th>${cells}<td class="trend">${sparkline(row)}</td></tr>`;
+}
+function renderMarket() {
+  const all = marketData.channels;
+  const rows = all.filter((r) => inSegment(r));
+  const range = statsDays ? statsDays + " ngày gần nhất" : "Toàn bộ";
+  $("statsSpan").textContent = `${range} · ${segmentLabel()}`;
+  if (!all.length || !rows.length) {
+    $("statsBody").innerHTML = all.length
+      ? `<article class="empty">${icon("tag")}<h2>Không có kênh trong phân khúc này</h2><small>Chọn phân khúc khác hoặc khoảng thời gian dài hơn.</small></article>`
+      : `<article class="empty">${icon("calendar-x")}<h2>Không có phiên trong khoảng này</h2><small>Chọn khoảng thời gian dài hơn.</small></article>`;
+    icons();
+    return;
+  }
+  const ranked = sortMarket(rows.filter(ranks));
+  const thin = sortMarket(rows.filter((r) => !ranks(r)));
+  const sum = (key) => rows.reduce((n, r) => n + (r[key] || 0), 0);
+  const ms = sum("ms"), coins = sum("coins"), chat = sum("chat"), lives = sum("lives");
+  const unknown = rows.some((r) => r.unknown > 0);
+  const seen = rows.filter((r) => r.coverage);
+  const recorded = seen.reduce((n, r) => n + r.coverage.recorded, 0);
+  const missed = seen.reduce((n, r) => n + r.coverage.missed, 0);
+  const viewers = median(ranked.map((r) => r.averageViewers));
+  const leader = [...ranked].sort((a, b) => (b.averageViewers ?? -1) - (a.averageViewers ?? -1))[0];
+  const tiles = [
+    ["radio-tower", "Kênh", fmt(rows.length), `${fmt(ranked.length)} xếp hạng · ${fmt(thin.length)} ít dữ liệu`],
+    ["clock-3", "Thời gian ghi", ms ? hoursText(ms) : "—", fmt(lives) + " phiên"],
+    ["users", "Người xem TB (trung vị)", fmt(viewers),
+      leader?.averageViewers != null ? `Cao nhất ${fmt(leader.averageViewers)} · @${esc(leader.channel)}` : "Cần kênh có từ 2 phiên"],
+    ["gift", "Xu mỗi giờ", ms ? (unknown ? "≥ " : "") + rate(perHourOf(coins, ms)) : "—", coinText(coins, unknown) + " tổng"],
+    ["message-circle", "Bình luận mỗi giờ", ms ? rate(perHourOf(chat, ms)) : "—", fmt(chat) + " bình luận"],
+    ["scan-eye", "Độ phủ", percent(recorded + missed ? recorded / (recorded + missed) : null),
+      recorded + missed ? `Đã ghi ${fmt(recorded)}/${fmt(recorded + missed)} phiên thấy LIVE` : "Chưa có lần kiểm tra thấy LIVE"],
+  ]
+    .map(([symbol, label, value, detail]) => `<div>${icon(symbol)}<small>${label}</small><strong>${value}</strong><span>${detail}</span></div>`)
+    .join("");
+  const head = marketColumns
+    .map((c) => {
+      const on = c.key === marketSort;
+      const sort = on ? (marketAsc ? "ascending" : "descending") : "none";
+      return `<th scope="col" aria-sort="${sort}"${on ? ' class="sorted"' : ""}><button type="button" data-sort="${c.key}" title="${attr(c.title)}">${c.label}${on ? icon(marketAsc ? "arrow-up" : "arrow-down") : ""}</button></th>`;
+    })
+    .join("");
+  const span = marketColumns.length + 2;
+  const since = marketData.checksSince;
+  $("statsBody").innerHTML = `
+    <div class="statsTiles">${tiles}</div>
+    <article class="statsLives marketTable">
+      <h2>${icon("trophy")}Bảng xếp hạng <em>${fmt(ranked.length)} kênh</em></h2>
+      <div class="tableScroll"><table>
+        <thead><tr><th scope="col">Kênh</th>${head}<th scope="col" class="trend">Người xem theo phiên</th></tr></thead>
+        <tbody>${ranked.length ? ranked.map((r, i) => marketRow(r, i + 1)).join("")
+          : `<tr><td colspan="${span}" class="note">Chưa có kênh đủ dữ liệu để xếp hạng.</td></tr>`}</tbody>
+        ${thin.length ? `<tbody class="thinGroup"><tr><th colspan="${span}" scope="rowgroup">${icon("eye-off")}Ít dữ liệu, chưa xếp hạng <small>Dưới ${rankLives} phiên hoặc dưới 1 giờ ghi</small></th></tr>
+          ${thin.map((r) => marketRow(r, null)).join("")}</tbody>` : ""}
+      </table></div>
+      <p class="marketNote">Bấm tiêu đề cột để sắp xếp, bấm tên kênh để xem chi tiết. Chỉ số theo giờ chia cho thời lượng đã ghi, nên so được kênh ghi nhiều và ghi ít.
+        Độ phủ là số phiên đã ghi trên số phiên mà lần kiểm tra LIVE thấy kênh đang LIVE${since ? ", tính từ " + dayLabel(since) : ""}. Kênh đang được ghi không được kiểm tra, nên phiên đó luôn tính là đã ghi.</p>
+    </article>`;
+  icons();
+}
 function showStats(user) {
   if (user) statsUser = user.toLowerCase();
   if ($("statsPage").hidden) showPage("stats");
@@ -3186,6 +3446,16 @@ function showStats(user) {
   }
 }
 $("statsTab").onclick = () => showStats();
+$("statsView").onclick = (event) => {
+  const view = event.target.closest("[data-view]")?.dataset.view;
+  if (!view || view === statsView) return;
+  statsView = view;
+  $("statsRailSearch").value = "";
+  $("statsTip").hidden = true;
+  loadStats();
+  saveRoute();
+};
+$("statsSegment").onchange = () => pickSegment($("statsSegment").value);
 $("statsChannel").onchange = () => {
   statsUser = $("statsChannel").value;
   loadStats();
@@ -3218,6 +3488,25 @@ $("statsBody").onchange = (event) => {
   saveRoute();
 };
 $("statsBody").onclick = (event) => {
+  const sort = event.target.closest("[data-sort]")?.dataset.sort;
+  if (sort) {
+    if (sort === marketSort) marketAsc = !marketAsc;
+    else [marketSort, marketAsc] = [sort, false];
+    renderMarket();
+    $("statsBody").querySelector(`[data-sort="${sort}"]`)?.focus();
+    return saveRoute();
+  }
+  const channel = event.target.closest("[data-stats-channel]")?.dataset.statsChannel;
+  if (channel) {
+    statsView = "channel";
+    statsUser = channel;
+    $("statsRailSearch").value = "";
+    $("statsTip").hidden = true;
+    loadStats();
+    window.scrollTo(0, 0);
+    // Back returns to the market table.
+    return saveRoute(true);
+  }
   const index = event.target.closest("[data-live]")?.dataset.live;
   if (index != null) openStatsLive(Number(index));
   personClick(event);
@@ -3973,7 +4262,8 @@ async function refresh() {
     } else if (!$("statsPage").hidden) {
       statsNav();
       // A channel being recorded keeps changing; refresh its totals each minute.
-      const recording = state.sessions.some((s) => s.activeId && name(s.id).toLowerCase() === statsUser);
+      const recording = state.sessions.some((s) => s.activeId &&
+        (statsView === "market" || name(s.id).toLowerCase() === statsUser));
       if (recording && Date.now() - statsLoadedAt > 60000) loadStats(true);
     } else renderRail();
     if (
@@ -5228,6 +5518,10 @@ function saveRoute(push = false) {
     put("channel", statsUser);
     put("days", String(statsDays), "0");
     put("smetric", statsMetric, "coins");
+    put("sview", statsView, "channel");
+    put("seg", marketSegment);
+    put("ssort", marketSort, "averageViewers");
+    if (marketAsc) params.set("sasc", "1");
   }
   const reviewing = !$("panel").hidden && id;
   if (reviewing) {
@@ -5285,6 +5579,10 @@ async function restoreRoute() {
     const days = Number(params.get("days") || 0);
     statsDays = statsDayOptions.includes(days) ? days : 0;
     statsMetric = Object.hasOwn(statsMetrics, params.get("smetric")) ? params.get("smetric") : "coins";
+    statsView = params.get("sview") === "market" ? "market" : "channel";
+    marketSegment = params.get("seg") || "";
+    marketSort = marketColumns.some((c) => c.key === params.get("ssort")) ? params.get("ssort") : "averageViewers";
+    marketAsc = params.get("sasc") === "1";
   }
   const key = params.get("live");
   const target =

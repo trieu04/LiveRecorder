@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { channelStats, hoursCovered, reduceRecording } from "../../src/channel-stats.js";
+import { channelStats, coverage, hoursCovered, marketStats, reduceRecording } from "../../src/channel-stats.js";
 import { openEvents } from "../../src/db/events.js";
 
 const at = (iso, ms, type, extra = {}) =>
@@ -77,6 +77,46 @@ test("Gộp lần ghi cùng phòng thành một phiên, tính quà và người 
   assert.equal(stats.hours[21], 1);
   const recent = await channelStats("host", index, { ...options, days: 1 });
   assert.equal(recent.totals.lives, 0);
+
+  // A LIVE check saw "host" on air on 12-05 while nothing recorded it, and
+  // "seen" on air with no recording at all.
+  const check = (channel, iso, live) => db.run(`INSERT INTO system_events (node_id, seq, at, type, channel, data)
+    VALUES ('n1', (SELECT count(*) + 1 FROM system_events), ?, 'check', ?, ?)`, Date.parse(iso), channel, JSON.stringify({ live }));
+  check("host", "2026-12-01T12:45:00.000Z", true);
+  check("host", "2026-12-05T13:00:00.000Z", true);
+  check("seen", "2026-12-05T13:00:00.000Z", true);
+  check("quiet", "2026-12-05T13:00:00.000Z", false);
+  const market = await marketStats(index, { ...options, now: Date.parse("2026-12-06T00:00:00.000Z") });
+  const byName = new Map(market.channels.map((r) => [r.channel, r]));
+  assert.deepEqual([...byName.keys()].sort(), ["host", "hostess", "seen"]);
+  const host = byName.get("host");
+  assert.equal(host.lives, 2);
+  assert.equal(host.coins, 5);
+  assert.equal(host.coinsPerHour, 5 / (host.ms / 3600000));
+  assert.equal(host.returningRate, 1 / 2);
+  assert.deepEqual(host.trend.map((l) => l.averageViewers), [21, null]);
+  assert.deepEqual({ ...host.coverage, from: undefined, lastMissed: undefined },
+    { recorded: 2, missed: 1, from: undefined, lastMissed: undefined });
+  assert.equal(byName.get("seen").lives, 0);
+  assert.equal(byName.get("seen").coverage.missed, 1);
+  assert.equal(byName.get("hostess").coverage, null);
+});
+
+test("Độ phủ gộp các lần thấy LIVE liền nhau thành một phiên bị lỡ", () => {
+  const min = 60000;
+  const lives = [{ started: 100 * min, ended: 160 * min }];
+  const checks = [
+    { at: 0, live: false },
+    // Just before the recording started: the same live.
+    { at: 90 * min, live: true },
+    { at: 300 * min, live: true },
+    { at: 320 * min, live: true },
+    { at: 500 * min, live: true },
+  ];
+  assert.deepEqual(coverage(lives, checks, 0, 1000 * min), { recorded: 1, missed: 2, from: 0, lastMissed: 500 * min });
+  // Lives before the first check are not counted.
+  assert.equal(coverage(lives, [{ at: 200 * min, live: false }], 0, 1000 * min), null);
+  assert.equal(coverage(lives, [], 0, 1000 * min), null);
 });
 
 test("Bỏ qua dòng hỏng và giữ tổng tim cuối", () => {

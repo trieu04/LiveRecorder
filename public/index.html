@@ -54,7 +54,7 @@
         ><i data-lucide="search"></i
         ><input type="search" id="statsRailSearch" placeholder="Tìm kênh…" aria-label="Tìm kênh"
       /></label>
-      <h2>Kênh <em id="statsRailCount"></em></h2>
+      <h2><span id="statsRailTitle">Kênh</span> <em id="statsRailCount"></em></h2>
       <div id="statsRailList"></div>
       <small id="statsRailEmpty" hidden>Không có kênh phù hợp.</small>
     </aside>
@@ -227,8 +227,8 @@
     <div id="statsPage" hidden>
       <section class="pageHead">
         <div>
-          <h1>Thống kê kênh</h1>
-          <small>Tổng hợp các phiên live đã ghi của từng kênh. Chỉ tính phần đã ghi.</small>
+          <h1 id="statsTitle">Thống kê kênh</h1>
+          <small id="statsLead">Tổng hợp các phiên live đã ghi của từng kênh. Chỉ tính phần đã ghi.</small>
         </div>
         <div class="pageActions">
           <button id="statsSessions" type="button" class="border"><i data-lucide="library"></i>Xem phiên đã ghi</button>
@@ -236,7 +236,12 @@
         </div>
       </section>
       <div class="filters statsFilters">
+        <div id="statsView" class="segmented" role="group" aria-label="Chế độ thống kê">
+          <button type="button" data-view="channel" aria-pressed="true"><i data-lucide="user-round"></i>Kênh</button>
+          <button type="button" data-view="market" aria-pressed="false"><i data-lucide="chart-scatter"></i>Thị trường</button>
+        </div>
         <select id="statsChannel" aria-label="Kênh"></select>
+        <select id="statsSegment" aria-label="Phân khúc" hidden></select>
         <div id="statsDays" class="segmented" role="group" aria-label="Khoảng thời gian">
           <button type="button" data-days="7" aria-pressed="false">7 ngày</button>
           <button type="button" data-days="30" aria-pressed="false">30 ngày</button>

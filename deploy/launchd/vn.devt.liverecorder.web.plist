@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mac: web page on http://127.0.0.1:7450 with data from the primary.
+     Run once first: pnpm node:web ssh://osv/<abs path>/.recorder/api.sock (add the host option for fd, see docs/multi-server-web.md)
+     The web keeps its own SSH tunnels to osv and fd (key-based SSH, hosts from ~/.ssh/config).
+     Edit the paths below (node binary and the LiveRecorder folder), then
+     cp deploy/launchd/vn.devt.liverecorder.web.plist ~/Library/LaunchAgents/
+     launchctl load ~/Library/LaunchAgents/vn.devt.liverecorder.web.plist
+     If an old vn.devt.liverecorder.tunnel agent is loaded, unload and remove it. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>vn.devt.liverecorder.web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>src/web.js</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/USER/LiveRecorder</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LIVE_RECORDER_HOME</key><string>/Users/USER/LiveRecorder</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardErrorPath</key><string>/tmp/liverecorder-web.log</string>
+</dict>
+</plist>

@@ -49,20 +49,21 @@ Kênh đã lưu, ghim, nhãn, ghi chú, cấu hình từng kênh, lịch ghi và
 Một máy chính (ví dụ `osv`) và các máy phụ cùng nhận việc ghi và kiểm tra LIVE, chia theo sức chứa từng máy. Máy phụ vẫn ghi, đặt lịch, sửa dữ liệu và xem thống kê khi mất kết nối, rồi gửi phần thay đổi lên khi nối lại. Chi tiết thiết kế ở `docs/database-design.md`.
 
 1. Trên máy chính, dừng bộ ghi rồi chạy `pnpm node:invite "Mac mini" --self osv`. Máy đang chạy một mình sẽ thành máy chính. Lệnh in token cho máy phụ, token chỉ hiện một lần.
-2. Trên máy phụ, mở SSH tunnel tới cổng đồng bộ: `ssh -N -L 7451:127.0.0.1:7451 osv`. Bản tự khởi động lại: `deploy/launchd/` cho Mac, `deploy/systemd/liverecorder-tunnel.service` cho Linux.
-3. Trên máy phụ, dừng bộ ghi rồi chạy `pnpm node:join http://127.0.0.1:7451 <token>`. Kênh, nhãn, ghi chú, lịch và mọi phiên đã ghi của máy phụ sẽ được gửi lên máy chính.
-4. Chạy lại bộ ghi trên cả hai máy. Trang Cài đặt có bảng "Máy ghi": số kênh đang ghi trên số tối đa, tách riêng kênh chỉ dữ liệu (`none`, `audio`) và kênh có hình, số lịch, và ô sửa hai giới hạn này (chỉ sửa trên máy chính, hoặc `pnpm node:set "Mac mini" max_jobs=12 max_video=4`; `max_video=0` là không ghi hình).
+2. Trên máy phụ, dừng bộ ghi rồi chạy lệnh `pnpm node:join ssh://osv/…/sync.sock <token>` mà lệnh mời in ra. Bộ ghi của máy phụ tự giữ SSH tunnel tới socket đồng bộ của máy chính, không cần tunnel riêng. Kênh, nhãn, ghi chú, lịch và mọi phiên đã ghi của máy phụ sẽ được gửi lên máy chính.
+3. Chạy lại bộ ghi trên cả hai máy. Trang Cài đặt có bảng "Máy ghi": số kênh đang ghi trên số tối đa, tách riêng kênh chỉ dữ liệu (`none`, `audio`) và kênh có hình, số lịch, và ô sửa hai giới hạn này (chỉ sửa trên máy chính, hoặc `pnpm node:set "Mac mini" max_jobs=12 max_video=4`; `max_video=0` là không ghi hình).
 
 Khi chạy nhiều máy:
 
 - Ghi ngay và tạo lịch có ô "Máy ghi". "Tự chọn theo tải" chọn máy còn nhiều chỗ nhất. Mỗi lịch có ô chuyển máy. Chuyển bằng tay thì máy mới thành máy nhà của lịch.
 - Máy giữ lịch đã ghi đủ số phiên tối đa mà kênh LIVE thì lịch chuyển sang máy còn chỗ, máy đó ghi ngay. Máy giữ lịch ngoại tuyến 5 phút thì máy chính chuyển lịch đi. Máy nhà trực tuyến lại và còn chỗ thì lịch về nhà.
 - Vòng kiểm tra kênh đã lưu do máy chính chia đều cho các máy trực tuyến. Máy kiểm tra lỗi 3 lần liên tiếp thì được nghỉ 30 phút.
-- Trang web máy chính hiện cả phiên của máy phụ (nhật ký, thống kê, ảnh bìa, không có video). Xóa phiên trên máy phụ thì bản sao trên máy chính cũng bị xóa.
+- Trang web hiện cả phiên của máy phụ (nhật ký, thống kê, ảnh bìa). Web trên Mac xem được cả video của máy phụ, lấy thẳng từ máy đó. Xóa phiên trên máy phụ thì bản sao trên máy chính cũng bị xóa.
 - Máy chính sao lưu `state.sqlite` mỗi ngày vào `.recorder/backups/`, giữ 7 bản. `pnpm db:rebuild` trên máy chính dựng lại `events.sqlite` từ phiên của chính nó và `.recorder/archive/`.
 - `pnpm node:list` liệt kê các máy. `pnpm node:revoke <tên>` thu hồi token của một máy, lịch của máy đó chuyển sang máy khác.
 
-Trên Linux, recorder và web chạy bằng systemd (`deploy/systemd/`). Linux không có ShazamKit, nên tìm nhạc chỉ chạy trên Mac. Web mọi máy chỉ nghe `127.0.0.1`. Mở web máy chính qua SSH, ví dụ `ssh -N -L 24750:127.0.0.1:7450 osv` rồi vào `http://localhost:24750`.
+Web chạy trên Mac và lấy dữ liệu từ máy chính: trên máy chính chạy `pnpm run api` (thay cho web), trên Mac chạy `pnpm node:web ssh://osv/…/api.sock` một lần rồi `pnpm run web`. Thanh máy, bảng "Đang LIVE", theo dõi LIVE và cài đặt từng máy nằm trên trang này. Chi tiết và cách dựng từng máy ở `docs/multi-server-web.md`. Kênh có hình vào máy có "Ưu tiên hình" nhỏ hơn trước (`pnpm node:set fd video_priority=1`).
+
+Trên Linux, recorder và api chạy bằng systemd (`deploy/systemd/`). Linux không có ShazamKit, nên tìm nhạc chỉ chạy trên Mac. Web chỉ nghe `127.0.0.1`, api chỉ nghe socket `.recorder/api.sock`.
 
 ## Giao diện web
 

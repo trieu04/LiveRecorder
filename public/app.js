@@ -853,7 +853,7 @@ function render(rows) {
     "<em>" +
     (id === demo
       ? "Dữ liệu mẫu"
-      : state.active.includes(id)
+      : isRecording(id)
         ? "Đang ghi"
         : available.includes("video.mkv")
           ? (labels[currentLive(id)?.status] ?? "Đã lưu")
@@ -888,7 +888,7 @@ function render(rows) {
     if (key && e.profile?.avatarUrl && !avatars.has(key))
       avatars.set(key, e.profile.avatarUrl);
   }
-  if (!statsRange && state.active.includes(id))
+  if (!statsRange && isRecording(id))
     $("meta").innerHTML += icon("users") + fmt(v) + " đang xem";
   if (t === null && id !== demo && rows.some((e) => e.type === "connected")) {
     const note = document.createElement("small");
@@ -973,6 +973,20 @@ let parts = [],
 const loadedParts = new Map();
 const currentLive = (k) => state.sessions.find((s) => s.id === k);
 const sourcesOf = (s) => s?.sources ?? (s ? [s] : []);
+// A recording that another machine (fd) runs: osv keeps its session open as
+// "remote", and that machine still reports the channel as recording.
+function remoteJobOf(k) {
+  if (!k || k === demo || state.active.includes(k)) return null;
+  const key = name(k).toLowerCase();
+  for (const p of sourcesOf(currentLive(k))) {
+    if (p.status !== "remote") continue;
+    const job = state.remoteJobs?.find((j) => j.name === key && (!p.node || j.node === p.node));
+    if (job) return job;
+  }
+  return null;
+}
+// Recording now, here or on another machine.
+const isRecording = (k) => state.active.includes(k) || !!remoteJobOf(k);
 const partAt = (ms) => parts.findLast((p) => p.offset <= ms) ?? parts[0];
 function wallTime(ms) {
   const part = partAt(ms);
@@ -1076,7 +1090,7 @@ async function load(k) {
   buildAxis();
   buildClips(currentLive(id)?.ms || 0);
   sourceFiles = result.files ?? [];
-  $("stopOne").hidden = !state.active.includes(id);
+  $("stopOne").hidden = !isRecording(id);
   available = result.available;
   const first = result.rows.find((r) => r.at);
   sessionStart = first ? Date.parse(first.at) - first.ms : Date.now();
@@ -1308,7 +1322,7 @@ $("history").onchange = (e) => {
 };
 function removeSessions(keys) {
   const items = state.sessions.filter(
-    (s) => keys.includes(s.id) && !state.active.includes(s.id),
+    (s) => keys.includes(s.id) && !isRecording(s.id),
   );
   if (!items.length) return;
   const recordings = items.flatMap(sourcesOf);
@@ -2719,7 +2733,7 @@ function library() {
   for (const s of byChannel) sessionCounts.set(sessionNode(s), (sessionCounts.get(sessionNode(s)) || 0) + 1);
   libraryNode = fillNodeSelect($("nodePick"), libraryNode, sessionCounts, byChannel.length);
   const list = byChannel.filter((s) => !libraryNode || !multiNode() || sessionNode(s) === libraryNode);
-  const past = list.filter((s) => !state.active.includes(s.id));
+  const past = list.filter((s) => !isRecording(s.id));
   $("libraryName").textContent = "Đã ghi";
   $("overview").innerHTML = [
     ["radio", "Phiên live", list.length],
@@ -2817,7 +2831,7 @@ function railStats(s, live) {
 }
 function railItem(s) {
   const user = name(s.id);
-  const live = state.active.includes(s.id);
+  const live = isRecording(s.id);
   const label = displayName(user);
   const current = switching ? railTarget : id;
   return `<button data-rail="${s.id}" ${s.id === current ? 'aria-current="page"' : ""}
@@ -2857,8 +2871,8 @@ function renderRail() {
   const q = $("railSearch").value.trim().toLowerCase().replace(/^@/, "");
   const match = (s) => !q || name(s.id).toLowerCase().includes(q) ||
     displayName(name(s.id)).toLowerCase().includes(q) || s.roomId?.includes(q);
-  const live = state.sessions.filter((s) => state.active.includes(s.id) && match(s));
-  const past = state.sessions.filter((s) => !state.active.includes(s.id) && match(s));
+  const live = state.sessions.filter((s) => isRecording(s.id) && match(s));
+  const past = state.sessions.filter((s) => !isRecording(s.id) && match(s));
   const current = switching ? railTarget : id;
   // Opening a session unfolds its channel once; the user may fold it again.
   if (current !== railSeen) {
@@ -3993,13 +4007,15 @@ $("dash").onclick = () =>
   );
 $("stopOne").onclick = () => confirmStop(id);
 function confirmStop(k) {
+  const job = remoteJobOf(k);
   openBox(
-    "Dừng ghi @" + name(k) + "?",
+    "Dừng ghi @" + name(k) + (job ? " trên " + (nodeById(job.node)?.name ?? job.nodeName ?? "máy khác") : "") + "?",
     '<p>Các phiên khác vẫn tiếp tục ghi.</p><div id="err"></div><button class="primary stop">Dừng và lưu</button>',
   );
   $("body").querySelector("button").onclick = async () => {
     try {
-      await api("/stop?id=" + (currentLive(k)?.activeId || k), true);
+      await api("/stop?" + (job ? new URLSearchParams({ node: job.node, name: job.name })
+        : "id=" + (currentLive(k)?.activeId || k)), true);
       modal.close();
       refresh();
     } catch (err) {
@@ -4376,7 +4392,7 @@ async function refresh() {
     if (
       !$("panel").hidden && id &&
       !switching &&
-      (state.active.includes(id) ||
+      (isRecording(id) ||
         prev.active?.includes(id) ||
         busy ||
         JSON.stringify(currentLive(id)) !==
@@ -4766,7 +4782,8 @@ video.addEventListener("durationchange", () => {
 
 function updateMedia(media, rows) {
   setupMusic(media?.ready && !media.busy ? media.music : null);
-  const active = state.active.includes(id);
+  // On the web of the Mac, a recording on fd plays from fd like one here.
+  const active = state.active.includes(id) || (!!remoteJobOf(id) && available.includes("video.mkv"));
   origin = parts.length ? 0 : rows.find((e) => e.type === "videoStart")?.ms || 0;
   playbackClock.textContent =
     fullAt(origin + (playingId === id ? timelineSeconds(video.currentTime) : 0) * 1000) +

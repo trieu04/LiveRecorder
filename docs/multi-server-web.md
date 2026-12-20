@@ -42,6 +42,7 @@ Không máy nào mở cổng TCP ra ngoài. Mọi tunnel chuyển tiếp Unix so
 - Video (HLS) đi thẳng từ máy đã ghi qua `media.sock` của máy đó, không giữ lại. Chuẩn bị HLS cho phiên trên `fd` thì `fd` làm (lệnh `prepare`).
 - `osv` chỉ giữ bản sao nhật ký của phiên ghi trên máy khác, không có video, danh sách phát và phần lớn ảnh. Web trên Mac hỏi máy đã ghi (`GET /v1/files/<phiên>` trên `media.sock`) rồi bổ sung vào câu trả lời của `osv` (`src/remote-media.js`): độ dài bản phát, có video, ảnh bìa trong `/sessions`; bản phát sẵn sàng, ảnh chụp, tệp gốc trong `/data`. Phiên đang ghi hỏi lại mỗi vài giây, phiên đã xong mỗi nửa giờ, không quá 4 câu hỏi cùng lúc.
 - `/live.m3u8` (phát nối các lần ghi cùng phòng, kể cả phiên đang LIVE) ghép từ `play.m3u8` của máy đang giữ từng phần. Đoạn video và tệp gốc (`/download`) lấy thẳng từ máy đó.
+- Phòng xem coi phiên đang ghi trên máy khác (osv để phiên mở là `remote` và máy đó còn báo kênh trong `remoteJobs`) là đang ghi: hiện "Đang ghi", chấm LIVE ở cột trái, nút về điểm LIVE khi có video, và "Dừng ghi" dừng đúng máy đó.
 - Lệnh (ghi, dừng, sửa) luôn gửi tới `osv`, không bao giờ giữ lại.
 - Mất `osv`: trang hiện dữ liệu đã giữ, thanh máy báo "Mất kết nối máy chính", mọi thao tác sửa trả lỗi. Nối lại thì như cũ.
 

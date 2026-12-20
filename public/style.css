@@ -3777,13 +3777,6 @@ body.statsMode main {
   grid-template-columns: 260px minmax(0, 1fr);
   align-items: start;
 }
-body.statsMode main {
-  grid-template-columns: minmax(0, 1fr) 280px;
-}
-body.statsMode #content {
-  grid-column: 1;
-  grid-row: 1;
-}
 body.reviewing #content,
 body.statsMode #content {
   width: min(100% - 40px, 1560px);
@@ -3802,12 +3795,6 @@ body.statsMode #statsRail {
   background: white;
   scrollbar-width: thin;
 }
-body.statsMode #statsRail {
-  grid-column: 2;
-  grid-row: 1;
-  border-right: 0;
-  border-left: 1px solid var(--line);
-}
 #statsView {
   flex: none;
   display: flex;
@@ -3816,7 +3803,7 @@ body.statsMode #statsRail {
 #statsView button {
   flex: 1;
 }
-/* Stats page: the list on the right replaces the channel and segment pickers. */
+/* Stats page: the list on the left replaces the channel and segment pickers. */
 @media (min-width: 1101px) {
   body.statsMode #statsChannel,
   body.statsMode #statsSegment {

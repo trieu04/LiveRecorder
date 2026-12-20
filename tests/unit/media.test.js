@@ -7,6 +7,7 @@ import {
   writeFile,
   appendFile,
   rm,
+  mkdir,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,11 +44,11 @@ for (const interval of [2, 0])
     const file = join(dir, "video.mkv");
     const split = Math.floor(src.length * 0.8);
     await writeFile(file, src.subarray(0, split));
-    let writing = true;
+    // Playback and previews each follow the file, so append only once.
+    let appended;
     await prepare(dir, interval, async () => {
-      if (!writing) return false;
-      await appendFile(file, src.subarray(split));
-      writing = false;
+      if (appended) return void (await appended);
+      await (appended = appendFile(file, src.subarray(split)));
       return true;
     });
     const out = join(dir, "media");
@@ -164,4 +165,57 @@ test("Một ảnh bìa riêng cho âm thanh và dữ liệu, không tạo ảnh 
   assert.deepEqual((await readdir(dir)).sort(), ["audio", "none"]);
   const url = "https://example.org/owner.jpg";
   assert.equal(avatarUrl({ avatar_thumb: { url_list: ["", url] } }), url);
+});
+
+// Join the clusters of several MKV files into one, keeping each file's own
+// timestamps, like a LIVE whose clock jumps forward and back while recording.
+function jumpingVideo(parts) {
+  const cluster = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
+  const cues = Buffer.from([0x1c, 0x53, 0xbb, 0x6b]);
+  const files = parts.map(([offset, duration]) => execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", `testsrc2=size=160x90:rate=10:duration=${duration}`,
+    "-c:v", "libx264", "-g", "10", "-output_ts_offset", String(offset), "-f", "matroska", "pipe:1",
+  ]));
+  const clusters = (file) => {
+    const start = file.indexOf(cluster), end = file.indexOf(cues, start);
+    return file.subarray(start, end < 0 ? file.length : end);
+  };
+  return Buffer.concat([files[0].subarray(0, files[0].indexOf(cluster)), ...files.map(clusters)]);
+}
+
+test("Thời gian video nhảy tới rồi lùi: vẫn có bản phát và ảnh", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lr-jump-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // 0–6 s, two frames at 100 s, then back to 10 s for 4 s.
+  const src = jumpingVideo([[0, 6], [100, 0.2], [10, 4]]);
+  const file = join(dir, "video.mkv");
+  const split = Math.floor(src.length * 0.5);
+  await writeFile(file, src.subarray(0, split));
+  let appended;
+  await prepare(dir, 2, async () => {
+    if (appended) return void (await appended);
+    await (appended = appendFile(file, src.subarray(split)));
+    return true;
+  });
+  const out = join(dir, "media");
+  assert.match(await readFile(join(out, "play.m3u8"), "utf8"), /#EXT-X-ENDLIST/);
+  // About 10 s of video, one preview every 2 s, keeping on after each jump.
+  assert.equal((await readdir(out)).filter((f) => f.endsWith(".jpg")).length, 5);
+});
+
+test("Lỗi khi tạo ảnh không làm hỏng bản phát", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lr-frame-error-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=8",
+    "-c:v", "libx264", "-g", "10", join(dir, "video.mkv"),
+  ]);
+  // A folder where the second preview should go makes the JPEG write fail.
+  await mkdir(join(dir, "media", "frame-000001.jpg"), { recursive: true });
+  const errors = t.mock.method(console, "error", () => {});
+  await prepare(dir, 2);
+  const playlist = await readFile(join(dir, "media", "play.m3u8"), "utf8");
+  assert.match(playlist, /#EXT-X-ENDLIST/);
+  assert.ok((playlist.match(/#EXTINF/g) ?? []).length >= 2);
+  assert.equal(errors.mock.calls[0]?.arguments[0], "Lỗi tạo ảnh xem trước");
 });

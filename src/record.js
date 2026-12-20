@@ -94,7 +94,7 @@ function pack(folder) {
 }
 function startMedia(current = part, journalLog = log) {
   return prepare(dir, interval, () => current.writing).catch((err) => {
-    console.error("Lỗi tạo bản phát hoặc ảnh", err.message);
+    console.error("Lỗi tạo bản phát", err.message);
     journalLog("mediaError");
   });
 }

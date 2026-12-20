@@ -109,7 +109,10 @@ try {
   step("Theo dõi LIVE: đọc thẳng từ fd, mất fd thì đọc bản ở osv, có lại thì về fd");
   const watch = follow(job.id);
   await until(() => watch.events.some((e) => e.event === "lines" && e.data.some((l) => l.includes("xin chào"))), { message: "no lines" });
-  assert.deepEqual(watch.events.find((e) => e.event === "source").data, { name: "fd", direct: true });
+  // The first lines came straight from fd. Before fd lists the new folder the
+  // stream may say for a moment that it has nothing to read.
+  const greeting = watch.events.findIndex((e) => e.event === "lines" && e.data.some((l) => l.includes("xin chào")));
+  assert.deepEqual(watch.events.slice(0, greeting).findLast((e) => e.event === "source").data, { name: "fd", direct: true });
   cut("fd");
   await until(() => watch.events.some((e) => e.event === "source" && e.data.name === "osv"), { timeout: 30000, message: "no fallback to osv" });
   const before = watch.events.length;

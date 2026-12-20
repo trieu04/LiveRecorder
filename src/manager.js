@@ -213,6 +213,11 @@ async function runManager() {
     child.on("message", (message) => {
       if (message?.system?.type)
         systemEvent(message.system.type, { ...message.system.data, channel: key, folder: job.id });
+      // Connected to the room: it is on air, whatever an older check said.
+      if (message?.connected) {
+        job.connected = true;
+        lives.set(key, { live: true, checkedAt: Date.now() });
+      }
       if (!message?.part) return;
       job.id = message.part;
       parts.push(join(dirname(dir), message.part));
@@ -231,8 +236,10 @@ async function runManager() {
       for (const part of parts) compressInteractions(part).catch(() => {});
       // A secondary sends the finished session to the primary right away.
       ingester?.running?.finally(() => client?.kick());
-      // The recording knew the room was on air; after it, the state is unknown.
-      lives.delete(key);
+      // Stopped by hand while connected: only the recording ended, the room
+      // is still on air. Otherwise (stream end, lost connection) it is unknown.
+      if (job.stopping && job.connected) lives.set(key, { live: true, checkedAt: Date.now() });
+      else lives.delete(key);
       console.log("Kết thúc @" + name);
       if (stopping && !jobs.size) shutdown();
       const plan = plans.get(key);

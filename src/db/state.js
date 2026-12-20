@@ -19,7 +19,7 @@ export const tables = {
   settings: { key: ["key"], entity: "option" },
 };
 const columns = {
-  nodes: ["id", "name", "role", "max_jobs", "max_video", "last_seen", "revoked_at", "rev"],
+  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
   channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "node", "rev"],
@@ -33,6 +33,23 @@ const outboxKey = (table, row) => (table === "nodes" ? row.id : table === "setti
 export const maxTags = 12;
 export const maxTagLength = 32;
 export const namePattern = /^\w[\w.]{0,63}$/;
+// Machine badges: 2-4 letters or digits and one of six fixed colors.
+export const nodeColors = ["blue", "teal", "amber", "green", "purple", "coral"];
+export function nodeLabel(value) {
+  const label = String(value ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,4}$/.test(label)) throw Error("Nhãn máy gồm 2–4 chữ cái hoặc chữ số.");
+  return label;
+}
+// Label and color as shown: stored values, else defaults by position.
+export const nodeBadge = (row, index = 0) => ({
+  label: row?.label || defaultLabel(row?.name),
+  color: row?.color || nodeColors[index % nodeColors.length],
+});
+// Shown until a label is set: the first letters of the name.
+export function defaultLabel(name) {
+  const letters = String(name ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return (letters || "MAY").slice(0, 3).padEnd(2, "X");
+}
 
 export function getMeta(db, key) {
   return db.get("SELECT value FROM meta WHERE key = ?", key)?.value;
@@ -250,6 +267,11 @@ const handlers = {
       if (p.max_jobs !== undefined) next.max_jobs = int(p.max_jobs, 0, 100, "Số kênh dữ liệu tối đa phải từ 0 đến 100.");
       if (p.max_video !== undefined) next.max_video = int(p.max_video, 0, 100, "Số kênh hình tối đa phải từ 0 đến 100.");
       if (p.name !== undefined) next.name = String(p.name).trim().slice(0, 64) || current.name;
+      if (p.label !== undefined) next.label = p.label === null || p.label === "" ? null : nodeLabel(p.label);
+      if (p.color !== undefined) {
+        if (p.color !== null && p.color !== "" && !nodeColors.includes(p.color)) throw Error("Màu máy không hợp lệ.");
+        next.color = p.color || null;
+      }
       next.rev = stamp(db, ctx, current.rev);
       upsert(db, "nodes", next);
       const { token_hash, ...shared } = next;
@@ -343,7 +365,7 @@ export function setLocalSetting(db, key, value) {
 }
 
 export function nodes(db) {
-  return db.all("SELECT id, name, role, max_jobs, max_video, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
+  return db.all("SELECT id, name, role, max_jobs, max_video, label, color, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
 }
 
 // Outbox (secondary).

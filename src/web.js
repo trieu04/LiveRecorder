@@ -566,6 +566,8 @@ const server = createServer(async (req, res) => {
         if (url.searchParams.has("maxJobs")) payload.max_jobs = Number(url.searchParams.get("maxJobs"));
         if (url.searchParams.has("maxVideo")) payload.max_video = Number(url.searchParams.get("maxVideo"));
         if (url.searchParams.has("name")) payload.name = url.searchParams.get("name");
+        if (url.searchParams.has("label")) payload.label = url.searchParams.get("label");
+        if (url.searchParams.has("color")) payload.color = url.searchParams.get("color");
         try {
           change("node", id, "set", payload);
           return send({});

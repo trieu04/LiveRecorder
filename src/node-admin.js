@@ -6,7 +6,7 @@ import { change, stateDb } from "./shared-state.js";
 import { hashToken } from "./sync/server.js";
 
 // pnpm node:invite <name> | node:join <url> <token> [--name <name>] |
-// node:list | node:set <name|id> max_jobs=12 max_video=4 | node:revoke <name|id>
+// node:list | node:set <name|id> max_jobs=12 max_video=4 label=FD color=teal | node:revoke <name|id>
 const [command, ...args] = process.argv.slice(2);
 const fail = (message) => {
   console.error(message);
@@ -85,7 +85,7 @@ Chạy lại bộ ghi (pnpm run recorder) để bắt đầu đồng bộ. Các 
   for (const n of nodes(db))
     console.log([
       n.id.startsWith("pending-") ? "(chờ)" : n.role === "primary" ? "chính" : "phụ",
-      n.name, n.id, "max_jobs=" + n.max_jobs, "max_video=" + n.max_video,
+      n.name, n.id, "label=" + (n.label ?? "-"), "color=" + (n.color ?? "-"), "max_jobs=" + n.max_jobs, "max_video=" + n.max_video,
       n.revoked_at ? "đã thu hồi" : n.last_seen ? "lần cuối " + new Date(n.last_seen).toLocaleString("vi") : "",
     ].join("  "));
 } else if (command === "set") {
@@ -99,7 +99,9 @@ Chạy lại bộ ghi (pnpm run recorder) để bắt đầu đồng bộ. Các 
     if (key === "max_jobs") payload.max_jobs = Number(value);
     else if (key === "max_video") payload.max_video = Number(value);
     else if (key === "name") payload.name = value;
-    else fail("Chỉ sửa được max_jobs, max_video và name.");
+    else if (key === "label") payload.label = value;
+    else if (key === "color") payload.color = value;
+    else fail("Chỉ sửa được max_jobs, max_video, name, label và color.");
   }
   change("node", target.id, "set", payload, { db });
   console.log("Đã lưu.");

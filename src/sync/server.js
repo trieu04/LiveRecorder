@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  applyOp, bumpRev, changesSince, currentRev, isVideo, nodes as listNodes, plans as listPlans,
+  applyOp, bumpRev, changesSince, currentRev, isVideo, nodeBadge, nodes as listNodes, plans as listPlans,
 } from "../db/state.js";
 import { deleteRecording } from "../db/events.js";
 import { compressFile } from "../interactions.js";
@@ -65,11 +65,12 @@ export class Hub {
   load() {
     const owned = new Map();
     for (const plan of listPlans(this.db)) owned.set(plan.owner, (owned.get(plan.owner) ?? 0) + 1);
-    return this.members().map((n) => {
+    return this.members().map((n, i) => {
       const report = this.report(n.id);
       const online = this.online(n.id);
       return {
         id: n.id, name: n.name, role: n.role, maxJobs: n.max_jobs, maxVideo: n.max_video, online,
+        ...nodeBadge(n, i),
         jobs: online ? (report?.jobs ?? []).filter((j) => !isVideo(j.quality)).length : 0,
         videoJobs: online ? (report?.jobs ?? []).filter((j) => isVideo(j.quality)).length : 0,
         recording: online ? (report?.jobs ?? []).map((j) => j.name) : [],

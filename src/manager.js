@@ -9,7 +9,7 @@ import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
 import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
 import { Ingester, ingestSystem, openEvents } from "./db/events.js";
-import { bumpRev, isVideo, plans as allPlans, setRuntime } from "./db/state.js";
+import { bumpRev, isVideo, nodeBadge, plans as allPlans, setRuntime } from "./db/state.js";
 import { Hub, startSyncServer } from "./sync/server.js";
 import { SyncClient } from "./sync/client.js";
 import { timing } from "./sync/timing.js";
@@ -438,7 +438,10 @@ async function runManager() {
     if (client) {
       const list = client.view?.nodes ?? [];
       // This machine's own numbers are always current, even offline.
+      const seen = list.find((n) => n.id === node.id);
       const own = { id: node.id, name: node.name, role: "secondary", maxJobs: ownRow()?.max_jobs ?? null,
+        label: seen?.label ?? nodeBadge(ownRow() ?? node, list.length).label,
+        color: seen?.color ?? nodeBadge(ownRow() ?? node, list.length).color,
         maxVideo: ownRow()?.max_video ?? null, online: true, jobs: running(false), videoJobs: running(true),
         recording: [...jobs.keys()], plans: plans.size };
       return [...list.filter((n) => n.id !== node.id), own];
@@ -489,7 +492,8 @@ async function runManager() {
           nextAt: nextRound,
         },
         online: !stopping,
-        node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()) },
+        node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()),
+          ...(load.get(node.id) ? { label: load.get(node.id).label, color: load.get(node.id).color } : nodeBadge(ownRow() ?? node)) },
         sync: hub ? { role: "primary", online: true } : client?.info() ?? null,
         nodes: [...load.values()],
         // Recordings running on other machines, for the channel list.

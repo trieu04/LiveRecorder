@@ -3596,15 +3596,6 @@ dialog:has(#recordForm, #channelManager, #storageForm) > section {
   height: 26px;
 }
 .channelRow .screen em,
-.channelRow .screen time {
-  top: 6px;
-  left: 6px;
-  font-size: 11px;
-  padding: 2px 6px;
-}
-.channelRow .screen time {
-  inset: auto 6px 6px auto;
-}
 .channelRow .preview:has(img) .mediaType {
   bottom: 5px;
   left: 5px;
@@ -3784,6 +3775,13 @@ body.statsMode main {
   grid-template-columns: 260px minmax(0, 1fr);
   align-items: start;
 }
+body.statsMode main {
+  grid-template-columns: minmax(0, 1fr) 280px;
+}
+body.statsMode #content {
+  grid-column: 1;
+  grid-row: 1;
+}
 body.reviewing #content,
 body.statsMode #content {
   width: min(100% - 40px, 1560px);
@@ -3802,7 +3800,21 @@ body.statsMode #statsRail {
   background: white;
   scrollbar-width: thin;
 }
-/* Stats page: the channel list sits on the left and replaces the channel picker. */
+body.statsMode #statsRail {
+  grid-column: 2;
+  grid-row: 1;
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+#statsView {
+  flex: none;
+  display: flex;
+  margin: 0 0 10px;
+}
+#statsView button {
+  flex: 1;
+}
+/* Stats page: the list on the right replaces the channel and segment pickers. */
 @media (min-width: 1101px) {
   body.statsMode #statsChannel,
   body.statsMode #statsSegment {
@@ -4077,9 +4089,26 @@ body.statsMode #statsRail {
   body.statsMode main {
     display: block;
   }
-  body.reviewing #sessionRail,
-  body.statsMode #statsRail {
+  body.reviewing #sessionRail {
     display: none;
+  }
+  /* Narrow screens: only the Kênh/Thị trường switch stays, above the page;
+     the pickers in the filter row take over from the list. */
+  body.statsMode #statsRail {
+    display: block;
+    position: static;
+    height: auto;
+    padding: 12px 0 0;
+    border: 0;
+    background: none;
+    width: min(95%, 1560px);
+    margin: 0 auto;
+  }
+  body.statsMode #statsRail > :not(#statsView) {
+    display: none;
+  }
+  body.statsMode #statsView {
+    margin: 0;
   }
   body.reviewing #content,
   body.statsMode #content {
@@ -4481,23 +4510,6 @@ body.statsMode #statsRail {
   min-height: 0;
   padding: 10px 12px 10px 10px;
 }
-.channelRow .screen time {
-  inset: auto 6px 6px auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-variant-numeric: tabular-nums;
-}
-.channelRow .screen time.live {
-  background: #e5294fe6;
-}
-.channelRow .screen time.live::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: white;
-}
 .channelRow .preview > svg.lucide {
   color: #8f86c9;
 }
@@ -4694,17 +4706,6 @@ body.statsMode #statsRail {
   height: 14px;
   color: #7a819b;
 }
-.channelRow .screen time.connecting,
-.channelRow .screen time.saving {
-  background: #9a6200e6;
-}
-.channelRow .screen time:is(.connecting, .saving)::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: white;
-}
 .channelRow .identity {
   min-height: 40px;
 }
@@ -4770,6 +4771,11 @@ body.statsMode #statsRail {
 }
 .channelActivity .recordTime.live {
   background: #e5294f;
+}
+.channelActivity .recordTime.remote .nodeBadge {
+  margin: 0;
+  line-height: 16px;
+  box-shadow: 0 0 0 1px #ffffff80;
 }
 .channelActivity .recordTime:is(.connecting, .saving) {
   background: #9a6200;
@@ -5665,6 +5671,9 @@ button.marketChannel:hover .railText > span {
   background: #dc9426;
   box-shadow: 0 0 0 4px #fff4db;
 }
+#nodeList {
+  overflow-x: auto;
+}
 .nodeTable {
   width: 100%;
   border-collapse: collapse;
@@ -5672,28 +5681,55 @@ button.marketChannel:hover .railText > span {
 }
 .nodeTable th, .nodeTable td {
   text-align: left;
-  padding: 8px 10px 8px 0;
+  padding: 10px 10px 10px 0;
   border-bottom: 1px solid var(--line, #e5e7eb);
-  vertical-align: top;
+  vertical-align: middle;
+}
+.nodeTable th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nodeTable td:first-child {
+  min-width: 150px;
 }
 .nodeTable td small {
   display: block;
   color: var(--muted);
+}
+.nodeTable td.load {
+  white-space: nowrap;
 }
 .nodeTable td svg {
   width: 14px;
   height: 14px;
   vertical-align: -2px;
 }
-.nodeTable input[type="number"] {
-  width: 72px;
-  padding: 6px 8px;
+.nodeTable .labelEdit {
+  display: flex;
+  gap: 6px;
+}
+.nodeTable :is(input, select) {
+  height: 34px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   font: inherit;
+  font-size: 13px;
+  background-color: white;
+}
+.nodeTable select {
+  width: 104px;
+  padding-right: 28px;
+  background-position: right 7px center;
+}
+.nodeTable input[type="number"] {
+  width: 64px;
 }
 .nodeTable [data-save-node] {
-  padding: 6px 14px;
+  min-height: 34px;
+  padding: 0 14px;
   border-radius: 8px;
   font: inherit;
   font-weight: 600;
@@ -5922,12 +5958,12 @@ dialog:has(.channelCard) {
 .node-green { background: #2f8a3e; }
 .node-purple { background: #7a4cc2; }
 .node-coral { background: #d0573d; }
-.nodeLabelInput {
+.nodeTable .nodeLabelInput {
   width: 4.5em;
   text-transform: uppercase;
 }
 
-/* Machines: the bar above every page, "Đang LIVE" and following a LIVE. */
+/* Machines: the bar at the top of the channel page. */
 #machineBar {
   display: flex;
   flex-wrap: wrap;
@@ -5963,86 +5999,40 @@ dialog:has(.channelCard) {
   flex-basis: 100%;
   color: #b4231f;
 }
-#liveNowArticle {
-  margin: 0 0 16px;
-}
-#liveNowArticle h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 17px;
-}
-.liveNowTable {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.liveNowTable th,
-.liveNowTable td {
-  text-align: left;
-  padding: 6px 8px;
-  border-top: 1px solid var(--line);
-}
-#follow {
-  width: min(640px, 95vw);
-  max-height: 90dvh;
-  font-size: 13px;
-}
-#follow > section {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-#followTitle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 19px;
-}
-#followSource,
-#followStats {
-  margin: 6px 0;
-  color: var(--muted);
-}
-#followSource.late {
-  color: #a06a00;
-}
-#followList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 60dvh;
-  overflow-y: auto;
-}
-#followList li {
-  display: flex;
-  gap: 8px;
-  padding: 5px 0;
-  border-top: 1px solid var(--line);
-  overflow-wrap: anywhere;
-}
-#followList time {
-  color: var(--muted);
-  flex: none;
-}
 .nodeSettings {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 8px 12px;
-  align-items: end;
-  padding: 10px 0;
+  padding: 16px 0 4px;
   border-top: 1px solid var(--line);
 }
 .nodeSettings h4 {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
+  font-size: 15px;
 }
-.nodeSettings label {
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
+.nodeSettings h4 .nodeBadge {
+  margin-right: 2px;
+}
+.nodeSettings .settingFields {
+  margin-top: 12px;
+}
+.nodeSettings .adaptiveOption {
+  margin-top: 12px;
+}
+.nodeSettings .adaptiveOption label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nodeSettings .settingActions {
+  margin-top: 14px;
+}
+#nodesArticle h3 {
+  margin: 26px 0 4px;
+  font-size: 16px;
 }

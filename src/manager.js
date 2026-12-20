@@ -17,7 +17,9 @@ import { change, exportLegacy, stateDb } from "./shared-state.js";
 import { systemEvent, systemFile } from "./system-events.js";
 import { compressInteractions } from "./interactions.js";
 import { base, dataDir, dataPath, socketPath } from "./paths.js";
-import { localNode } from "./node.js";
+import { localNode, writeNode } from "./node.js";
+import { randomBytes } from "node:crypto";
+import { startMediaGateway } from "./media-gateway.js";
 
 // Saved channels are checked in rounds: on request, or every 15-20 minutes so
 // badges never get too old. An open or background page costs no requests.
@@ -69,7 +71,9 @@ async function runManager() {
   const interrupted = new Set();
   process.chdir(base);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const node = localNode();
+  let node = localNode();
+  // The token another machine's web needs to read this machine's media.
+  if (!node.mediaToken) node = writeNode({ ...node, mediaToken: randomBytes(32).toString("base64url") });
   const socket = socketPath();
   const db = stateDb();
   let ingester = null;
@@ -194,7 +198,7 @@ async function runManager() {
         stdio: ["ignore", "inherit", "inherit", "ipc"],
       },
     );
-    const job = { ...config, child, stopping: false, id, dir, disk };
+    const job = { ...config, child, stopping: false, id, dir, disk, started: Date.now() };
     // Folders of this job: one more each time adaptive quality rotates.
     const parts = [dir];
     jobs.set(key, job);
@@ -320,6 +324,7 @@ async function runManager() {
     if (now >= nextReload) {
       nextReload = now + reloadEvery;
       reload();
+      publishMediaToken();
     }
     const next = !pendingChecks && checks.take(plans, jobs, now);
     if (next) {
@@ -332,6 +337,17 @@ async function runManager() {
       } catch {
         /* Recording and stop controls must remain available. */
       }
+    }
+  }
+  // The primary hands this machine's media token to the web through its api.
+  // A secondary's own row arrives with the first pull, so this retries.
+  function publishMediaToken() {
+    const row = ownRow();
+    if (!row || row.media_token === node.mediaToken) return;
+    try {
+      change("node", node.id, "set", { media_token: node.mediaToken });
+    } catch (error) {
+      console.warn("Không lưu được media_token:", error.message);
     }
   }
   // Primary: one copy of the shared data per day, the last 7 kept.
@@ -354,6 +370,10 @@ async function runManager() {
       client?.stop();
       syncServer?.close();
       syncServer?.closeAllConnections?.();
+      syncServer?.unix?.close();
+      syncServer?.unix?.closeAllConnections?.();
+      media?.close();
+      media?.closeAllConnections?.();
       console.log("Đang dừng bộ ghi và lưu các phiên…");
       for (const job of jobs.values()) stop(job);
     }
@@ -657,14 +677,30 @@ async function runManager() {
       db, self: node,
       local: { status, reload, command: runCommand, checkSaved: (names) => checkSaved(names) },
     });
-    const port = Number(process.env.LIVE_RECORDER_SYNC_PORT) || node.syncPort || 7451;
-    syncServer = startSyncServer({ db, hub, ingester, port });
+    // The old TCP port stays open next to the socket until every secondary
+    // uses a socket tunnel; syncPort 0 in node.json closes it.
+    const port = Number(process.env.LIVE_RECORDER_SYNC_PORT) || (node.syncPort === 0 ? 0 : node.syncPort || 7451);
+    syncServer = startSyncServer({ db, hub, ingester, port, socket: node.syncSocket || socketPath("sync.sock") });
     syncServer.on("error", (error) => console.error("Không mở được cổng đồng bộ " + port + ":", error.message));
     syncServer.on("listening", () => console.log("Máy chính: cổng đồng bộ 127.0.0.1:" + port));
   } else if (node.role === "secondary") {
     client = new SyncClient({ db, events: ingester?.db, node, status, onChanges: reload, onCommand: runCommand }).start();
   }
+  let media = null;
+  try {
+    const mediaSocket = node.mediaSocket || socketPath("media.sock");
+    media = await startMediaGateway({
+      socket: mediaSocket, token: () => node.mediaToken, node: { id: node.id, name: node.name },
+      jobs: () => [...jobs.values()].map((j) => ({ id: j.id, name: j.name.toLowerCase(), quality: j.quality, started: j.started, dir: j.dir })),
+      root: () => recordingRoot(currentDisk()),
+    });
+    console.log("Cổng media chỉ đọc: " + mediaSocket);
+  } catch (error) {
+    // Recording never depends on the media socket.
+    console.warn("Không mở được cổng media:", error.message);
+  }
   reload();
+  publishMediaToken();
   exportLegacy(db);
   // Catch up on sessions written while the recorder was off. The first run
   // reads every old session; batches yield so controls stay responsive.

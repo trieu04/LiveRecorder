@@ -2,11 +2,14 @@
 // starts standalone with data, joins, and reaches the primary through a TCP
 // proxy that the check can cut, like an SSH tunnel dropping.
 // Usage: node tests/e2e/check-sync.mjs   (VERBOSE=1 prints every log line)
+// SYNC_VIA=unix: the Mac reaches osv's sync.sock through a socket proxy, as
+// with ssh -L local.sock:remote.sock.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { Instance, codeRoot, until } from "./instance.mjs";
 
 const root = await codeRoot();
@@ -15,11 +18,12 @@ const mac = new Instance(root, "mac", { port: 17472 });
 const quick = { minutes: 5, gapSeconds: 1, jitterSeconds: 0 };
 
 // The tunnel: 17473 -> 17471, can be cut and restored.
+const viaUnix = process.env.SYNC_VIA === "unix";
 let tunnelOpen = true;
 const sockets = new Set();
 const tunnel = createServer((socket) => {
   if (!tunnelOpen) return socket.destroy();
-  const upstream = createConnection(17471, "127.0.0.1");
+  const upstream = viaUnix ? createConnection(join(osv.home, ".recorder/sync.sock")) : createConnection(17471, "127.0.0.1");
   for (const s of [socket, upstream]) {
     sockets.add(s);
     s.on("error", () => {});
@@ -27,7 +31,8 @@ const tunnel = createServer((socket) => {
   }
   socket.pipe(upstream).pipe(socket);
 });
-tunnel.listen(17473, "127.0.0.1");
+const tunnelSocket = join(tmpdir(), "lr-sync-" + process.pid + ".sock");
+if (!viaUnix) tunnel.listen(17473, "127.0.0.1");
 const cut = () => {
   tunnelOpen = false;
   for (const s of sockets) s.destroy();
@@ -69,7 +74,8 @@ try {
   step("Mời và tham gia");
   const invite = await osv.command("src/node-admin.js", "invite", "Mac mini", "--self", "osv");
   const token = invite.match(/node:join \S+ (\S+)/)[1];
-  await mac.command("src/node-admin.js", "join", "http://127.0.0.1:17473", token);
+  if (viaUnix) tunnel.listen(tunnelSocket);
+  await mac.command("src/node-admin.js", "join", viaUnix ? "unix:" + tunnelSocket : "http://127.0.0.1:17473", token);
   await osv.start();
   await mac.start();
   const osvId = await nodeId(osv);

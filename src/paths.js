@@ -13,8 +13,10 @@ export function dataPath(...parts) {
 }
 
 // macOS limits Unix socket paths to 104 bytes, so prefer the shorter form.
-export function socketPath() {
-  const full = dataPath("control.sock");
+export function shortPath(full) {
   const short = relative(process.cwd(), full);
   return short && short.length < full.length ? short : full;
+}
+export function socketPath(name = "control.sock") {
+  return shortPath(dataPath(name));
 }

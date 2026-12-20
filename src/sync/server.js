@@ -13,6 +13,7 @@ import { compressFile } from "../interactions.js";
 import { dataPath } from "../paths.js";
 import { systemEvent } from "../system-events.js";
 import { PROTOCOL, timing } from "./timing.js";
+import { listenSocket } from "../media-gateway.js";
 
 export const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 export const folderPattern = /^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/;
@@ -223,9 +224,11 @@ async function readJson(req, limit = 16 << 20) {
 }
 
 // Primary only: answers secondaries that reach 127.0.0.1 through an SSH tunnel.
-export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" }) {
+// Listens on 127.0.0.1:port (port 0 or null: no TCP) and, when socket is
+// given, on that Unix socket (mode 0600) for tunnels that forward sockets.
+export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", socket }) {
   const self = hub.self;
-  const server = createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const send = (status, body) => {
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -396,7 +399,8 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
     } catch (error) {
       send(error.status ?? 500, { error: error.message });
     }
-  });
+  };
+  const server = createServer(handler);
 
   // Deleting on a secondary deletes the copy here as well.
   async function removeRecording(nodeId, op) {
@@ -408,7 +412,13 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
     return { rows: [] };
   }
 
-  server.listen(port, host);
+  if (port) server.listen(port, host);
+  if (socket) {
+    server.unix = createServer(handler);
+    server.unixReady = listenSocket(server.unix, socket).then(
+      () => console.log("Máy chính: socket đồng bộ " + socket),
+      (error) => console.error("Không mở được socket đồng bộ " + socket + ":", error.message));
+  }
   return server;
 }
 

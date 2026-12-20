@@ -19,7 +19,7 @@ export const tables = {
   settings: { key: ["key"], entity: "option" },
 };
 const columns = {
-  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "last_seen", "revoked_at", "rev"],
+  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "media_token", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
   channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "node", "rev"],
@@ -272,9 +272,15 @@ const handlers = {
         if (p.color !== null && p.color !== "" && !nodeColors.includes(p.color)) throw Error("Màu máy không hợp lệ.");
         next.color = p.color || null;
       }
+      // Only the machine itself sets its media token.
+      if (p.media_token !== undefined) {
+        if (ctx.from !== id) throw Error("Chỉ máy đó đặt được media_token của nó.");
+        if (typeof p.media_token !== "string" || !/^\S{20,200}$/.test(p.media_token)) throw Error("media_token không hợp lệ.");
+        next.media_token = p.media_token;
+      }
       next.rev = stamp(db, ctx, current.rev);
       upsert(db, "nodes", next);
-      const { token_hash, ...shared } = next;
+      const { token_hash, media_token, ...shared } = next;
       return { rows: rows("nodes", shared) };
     },
   },
@@ -364,6 +370,12 @@ export function setLocalSetting(db, key, value) {
     key, JSON.stringify(value));
 }
 
+// Primary: each machine's media token, for the web that reads its media.
+export function mediaTokens(db) {
+  return Object.fromEntries(db.all("SELECT id, media_token FROM nodes WHERE media_token IS NOT NULL AND revoked_at IS NULL")
+    .map((r) => [r.id, r.media_token]));
+}
+
 export function nodes(db) {
   return db.all("SELECT id, name, role, max_jobs, max_video, label, color, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
 }
@@ -405,7 +417,8 @@ export function changesSince(db, since, limit = 2000) {
   const upTo = bound ?? latest;
   const changes = {};
   for (const table of names) {
-    const list = db.all(`SELECT ${columns[table].map((c) => `"${c}"`).join(", ")} FROM ${table}
+    // Media tokens stay on the primary; its api hands them to the web.
+    const list = db.all(`SELECT ${columns[table].filter((c) => c !== "media_token").map((c) => `"${c}"`).join(", ")} FROM ${table}
       WHERE rev > ? AND rev <= ? ORDER BY rev`, since, upTo);
     if (list.length) changes[table] = list;
   }

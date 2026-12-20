@@ -60,14 +60,16 @@ Sửa số kênh dữ liệu và số kênh có hình tối đa trên web máy c
 } else if (command === "join") {
   const name = option("name");
   const [url, token] = args;
-  if (!/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(url ?? "") || !(token?.length >= 20))
-    fail("Cách dùng: pnpm node:join http://127.0.0.1:7451 <token> [--name <tên máy>]");
+  // unix:<socket> when the tunnel forwards the primary's sync.sock.
+  if (!(/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(url ?? "") || /^unix:[^:\s]+\.sock$/.test(url ?? "")) || !(token?.length >= 20))
+    fail("Cách dùng: pnpm node:join unix:.recorder/run/osv-sync.sock <token> [--name <tên máy>]\n  hoặc:     pnpm node:join http://127.0.0.1:7451 <token>");
   const node = localNode();
   if (node.role === "primary") fail("Máy này đang là máy chính.");
   await recorderStopped();
   // Import any JSON files of an older build first, as this machine's own data.
   const db = stateDb();
-  const joined = writeNode({ ...node, role: "secondary", primary: url.replace(/\/$/, ""), token, ...(name ? { name } : {}) });
+  const primary = url.startsWith("unix:") ? url : url.replace(/\/$/, "");
+  const joined = writeNode({ ...node, role: "secondary", primary, token, ...(name ? { name } : {}) });
   db.transaction(() => {
     // Everything this machine had becomes changes to send, so the primary
     // gets it and later pulls cannot overwrite it before it is confirmed.

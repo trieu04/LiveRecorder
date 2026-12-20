@@ -10,6 +10,7 @@ import { indexSessions } from "../storage.js";
 import { systemEvent, systemFile } from "../system-events.js";
 import { blobPath, saveBlob, sessionFiles } from "./server.js";
 import { PROTOCOL, timing } from "./timing.js";
+import { joinUrl, unixFetch } from "../unix-fetch.js";
 
 const chunkBytes = 1 << 20;
 const filePaths = Object.entries(sessionFiles);
@@ -35,7 +36,7 @@ export class SyncClient {
   }
 
   async request(path, { method = "GET", body, signal, raw = false, stream } = {}) {
-    const response = await fetch(this.node.primary.replace(/\/$/, "") + path, {
+    const response = await unixFetch(joinUrl(this.node.primary, path), {
       method,
       signal,
       headers: {

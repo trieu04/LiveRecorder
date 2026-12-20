@@ -26,6 +26,8 @@ export function readInteractions(dir) {
   if (!file.endsWith(".zst")) return input;
   const output = createZstdDecompress();
   input.on("error", (error) => output.destroy(error));
+  // A reader that stops early (readHead) closes the file too.
+  output.on("close", () => input.destroy());
   return input.pipe(output);
 }
 
@@ -69,5 +71,26 @@ export function readPlainOrPacked(file) {
   const input = createReadStream(file + ".zst");
   const output = createZstdDecompress();
   input.on("error", (error) => output.destroy(error));
+  // A reader that stops early (readHead) closes the file too.
+  output.on("close", () => input.destroy());
   return input.pipe(output);
+}
+
+// The first bytes of a journal, plain or packed, without reading the rest:
+// an archived journal can be hundreds of megabytes.
+export async function readHead(file, bytes = 65536) {
+  const stream = readPlainOrPacked(file);
+  if (!stream) return "";
+  const chunks = [];
+  let total = 0;
+  try {
+    for await (const chunk of stream) {
+      chunks.push(chunk);
+      total += chunk.length;
+      if (total >= bytes) break;
+    }
+  } finally {
+    stream.destroy();
+  }
+  return Buffer.concat(chunks).subarray(0, bytes).toString("utf8");
 }

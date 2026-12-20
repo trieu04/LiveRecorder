@@ -3185,9 +3185,11 @@ button.pinChannel[aria-pressed="true"] {
 @media (max-width: 680px) {
   .settingFields { grid-template-columns: 1fr; }
   nav { justify-content: space-between; gap: 0; }
-  nav button { font-size: 13px; gap: 5px; }
+  nav button { font-size: 13px; gap: 5px; white-space: nowrap; }
 }
-@media (max-width: 370px) {
+@media (max-width: 480px) {
+  nav { overflow-x: auto; scrollbar-width: none; }
+  nav button { padding: 3px 2px 0; flex: none; }
   nav button svg.lucide { display: none; }
 }
 

@@ -22,6 +22,7 @@ import { base, dataDir, dataPath, socketPath } from "./paths.js";
 import { localNode, writeNode } from "./node.js";
 import { randomBytes } from "node:crypto";
 import { startMediaGateway } from "./media-gateway.js";
+import { startTunnels } from "./tunnel.js";
 
 // Saved channels are checked in rounds: on request, or every 15-20 minutes so
 // badges never get too old. An open or background page costs no requests.
@@ -92,6 +93,8 @@ async function runManager() {
   let nextBackup = Date.now() + timing.firstBackup;
   let hub = null;
   let client = null;
+  let tunnels = new Map();
+  const tunnelStatus = () => [...tunnels.values()].map((t) => t.status());
   // Consecutive failed LIVE checks, reported so the primary can spare this IP.
   let checkErrors = 0;
   let checkErrorAt = 0;
@@ -377,6 +380,7 @@ async function runManager() {
       syncServer?.unix?.closeAllConnections?.();
       media?.close();
       media?.closeAllConnections?.();
+      for (const tunnel of tunnels.values()) tunnel.stop();
       console.log("Đang dừng bộ ghi và lưu các phiên…");
       for (const job of jobs.values()) stop(job);
     }
@@ -448,6 +452,7 @@ async function runManager() {
       checkErrors,
       checkErrorAt,
       local: localSettings(),
+      tunnels: tunnelStatus(),
     };
   }
   // This machine's own settings, shown and edited on the web of another one.
@@ -571,6 +576,7 @@ async function runManager() {
         node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()),
           ...(load.get(node.id) ? { label: load.get(node.id).label, color: load.get(node.id).color } : nodeBadge(ownRow() ?? node)) },
         sync: hub ? { role: "primary", online: true } : client?.info() ?? null,
+        tunnels: tunnelStatus(),
         nodes: [...load.values()],
         // Recordings running on other machines, for the channel list.
         remoteJobs: [...load.values()].filter((n) => n.id !== node.id)
@@ -736,6 +742,18 @@ async function runManager() {
   }
   server.listen(socket);
   await once(server, "listening");
+  // SSH tunnels this recorder holds itself (fd and the Mac to osv), from node.json.
+  tunnels = startTunnels(node.tunnels, {
+    purpose: "recorder",
+    localSocket: (name) => socketPath("t-" + name + ".sock"),
+    log: (s) => {
+      if (s.state === "up") console.log(`Tunnel ${s.name} tới ${s.host}: đã mở (${s.mode})`);
+      if (s.state === "down" && s.attempts === 1) console.error(`Tunnel ${s.name} tới ${s.host}: ${s.error}`);
+      if (s.state === "invalid") console.error(`Tunnel ${s.name}: ${s.error}`);
+      if (s.state === "up" || (s.state === "down" && s.attempts === 1))
+        systemEvent("tunnel", { name: s.name, host: s.host, state: s.state, mode: s.mode, error: s.error ?? undefined });
+    },
+  });
   let syncServer = null;
   if (node.role === "primary") {
     // The primary takes recordings too, so it has a row like every machine.
@@ -753,7 +771,18 @@ async function runManager() {
     syncServer.on("error", (error) => console.error("Không mở được cổng đồng bộ " + port + ":", error.message));
     syncServer.on("listening", () => console.log("Máy chính: cổng đồng bộ 127.0.0.1:" + port));
   } else if (node.role === "secondary") {
-    client = new SyncClient({ db, events: ingester?.db, node, status, onChanges: reload, onCommand: runCommand }).start();
+    // primary "tunnel:sync": the address of the tunnel this process holds.
+    const viaTunnel = /^tunnel:/.test(node.primary ?? "") ? node.primary.slice(7) : null;
+    const target = {
+      ...node,
+      get primary() {
+        if (!viaTunnel) return node.primary;
+        const url = tunnels.get(viaTunnel)?.url;
+        if (!url) throw Error(tunnels.get(viaTunnel)?.error ?? "Tunnel tới máy chính chưa mở");
+        return url;
+      },
+    };
+    client = new SyncClient({ db, events: ingester?.db, node: target, status, onChanges: reload, onCommand: runCommand }).start();
   }
   let media = null;
   try {

@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { requestManager } from "./manager.js";
 import { localNode, writeNode } from "./node.js";
+import { dataPath } from "./paths.js";
+import { resolve } from "node:path";
 import { bumpRev, enqueue, getMeta, nodes, setMeta, snapshotOps } from "./db/state.js";
 import { change, stateDb } from "./shared-state.js";
 import { hashToken } from "./sync/server.js";
@@ -49,27 +51,39 @@ if (command === "invite") {
     db.run("INSERT INTO nodes (id, name, role, token_hash, max_jobs, max_video, rev) VALUES (?, ?, 'secondary', ?, 4, 2, 0)",
       "pending-" + randomUUID(), name, hashToken(token));
   });
+  const sync = node.syncSocket ? resolve(node.syncSocket) : dataPath("sync.sock");
   console.log(`Đã tạo lời mời cho "${name}". Token chỉ hiện một lần.
 
-Trên máy "${name}":
-  1. Mở SSH tunnel tới máy này:  ssh -N -L ${port}:127.0.0.1:${port} <máy chính>
-  2. Dừng bộ ghi, rồi chạy:       pnpm node:join http://127.0.0.1:${port} ${token}
-  3. Chạy lại bộ ghi:             pnpm run recorder
+Trên máy "${name}" (cần SSH tới máy này bằng khóa, không hỏi mật khẩu):
+  1. Dừng bộ ghi, rồi chạy:  pnpm node:join ssh://<tên-máy-chính>${sync} ${token}
+  2. Chạy lại bộ ghi:        pnpm run recorder
+Bộ ghi tự giữ SSH tunnel tới socket đồng bộ của máy này, không mở cổng nào.
+Nếu máy này tắt AllowStreamLocalForwarding, thêm --tcp-port ${port} để dùng cổng TCP ngẫu nhiên ở máy kia.
 
 Sửa số kênh dữ liệu và số kênh có hình tối đa trên web máy chính, hoặc: pnpm node:set "${name}" max_jobs=4 max_video=2`);
 } else if (command === "join") {
   const name = option("name");
+  const tcpPort = option("tcp-port");
   const [url, token] = args;
+  // ssh://[user@]host[:port]/abs/sync.sock: the recorder holds the tunnel itself.
+  const ssh = url?.match(/^ssh:\/\/(?:([\w.-]+)@)?([\w.-]+)(?::(\d+))?(\/[^\s:]+\.sock)$/);
   // unix:<socket> when the tunnel forwards the primary's sync.sock.
-  if (!(/^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(url ?? "") || /^unix:[^:\s]+\.sock$/.test(url ?? "")) || !(token?.length >= 20))
-    fail("Cách dùng: pnpm node:join unix:.recorder/run/osv-sync.sock <token> [--name <tên máy>]\n  hoặc:     pnpm node:join http://127.0.0.1:7451 <token>");
+  if (!(ssh || /^https?:\/\/[\w.-]+(:\d+)?\/?$/.test(url ?? "") || /^unix:[^:\s]+\.sock$/.test(url ?? "")) || !(token?.length >= 20))
+    fail("Cách dùng: pnpm node:join ssh://osv/home/u/.recorder/sync.sock <token> [--name <tên máy>] [--tcp-port 7451]\n  hoặc:     pnpm node:join unix:<socket> <token>\n  hoặc:     pnpm node:join http://127.0.0.1:7451 <token>");
+  if (tcpPort !== undefined && !(Number(tcpPort) > 0 && Number(tcpPort) < 65536)) fail("--tcp-port phải là số cổng.");
   const node = localNode();
   if (node.role === "primary") fail("Máy này đang là máy chính.");
   await recorderStopped();
   // Import any JSON files of an older build first, as this machine's own data.
   const db = stateDb();
-  const primary = url.startsWith("unix:") ? url : url.replace(/\/$/, "");
-  const joined = writeNode({ ...node, role: "secondary", primary, token, ...(name ? { name } : {}) });
+  const primary = ssh ? "tunnel:sync" : url.startsWith("unix:") ? url : url.replace(/\/$/, "");
+  const tunnels = (node.tunnels ?? []).filter((t) => t.name !== "sync");
+  if (ssh) {
+    const [, user, host, sshPort, remote] = ssh;
+    tunnels.push({ name: "sync", host, ...(user ? { user } : {}), ...(sshPort ? { port: Number(sshPort) } : {}), remote,
+      ...(tcpPort ? { remotePort: Number(tcpPort) } : {}), for: ["recorder"] });
+  }
+  const joined = writeNode({ ...node, role: "secondary", primary, token, tunnels, ...(name ? { name } : {}) });
   db.transaction(() => {
     // Everything this machine had becomes changes to send, so the primary
     // gets it and later pulls cannot overwrite it before it is confirmed.

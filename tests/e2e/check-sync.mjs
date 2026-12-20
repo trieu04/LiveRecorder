@@ -4,17 +4,26 @@
 // Usage: node tests/e2e/check-sync.mjs   (VERBOSE=1 prints every log line)
 // SYNC_VIA=unix: the Mac reaches osv's sync.sock through a socket proxy, as
 // with ssh -L local.sock:remote.sock.
+// SYNC_VIA=ssh: the Mac's recorder holds the tunnel itself (a stand-in ssh),
+// joined with ssh://osv/<path>/sync.sock; cutting makes ssh fail and restart.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Instance, codeRoot, until } from "./instance.mjs";
 
 const root = await codeRoot();
+const viaSsh = process.env.SYNC_VIA === "ssh";
+const sshDown = join(tmpdir(), "lr-ssh-down-" + process.pid);
 const osv = new Instance(root, "osv", { port: 17470, syncPort: 17471 });
-const mac = new Instance(root, "mac", { port: 17472 });
+const mac = new Instance(root, "mac", {
+  port: 17472,
+  env: viaSsh ? { LIVE_RECORDER_SSH: fileURLToPath(new URL("../fixtures/fake-ssh.mjs", import.meta.url)), FAKE_SSH_DOWN: sshDown } : {},
+});
 const quick = { minutes: 5, gapSeconds: 1, jitterSeconds: 0 };
 
 // The tunnel: 17473 -> 17471, can be cut and restored.
@@ -34,10 +43,11 @@ const tunnel = createServer((socket) => {
 const tunnelSocket = join(tmpdir(), "lr-sync-" + process.pid + ".sock");
 if (!viaUnix) tunnel.listen(17473, "127.0.0.1");
 const cut = () => {
+  if (viaSsh) return writeFileSync(sshDown, "");
   tunnelOpen = false;
   for (const s of sockets) s.destroy();
 };
-const restore = () => (tunnelOpen = true);
+const restore = () => (viaSsh ? rmSync(sshDown, { force: true }) : (tunnelOpen = true));
 
 const sessions = (instance) => instance.get("/sessions");
 const plan = async (instance, name) => (await sessions(instance)).plans.find((p) => p.name === name);
@@ -75,7 +85,8 @@ try {
   const invite = await osv.command("src/node-admin.js", "invite", "Mac mini", "--self", "osv");
   const token = invite.match(/node:join \S+ (\S+)/)[1];
   if (viaUnix) tunnel.listen(tunnelSocket);
-  await mac.command("src/node-admin.js", "join", viaUnix ? "unix:" + tunnelSocket : "http://127.0.0.1:17473", token);
+  await mac.command("src/node-admin.js", "join", viaSsh ? "ssh://osv" + join(osv.home, ".recorder/sync.sock")
+    : viaUnix ? "unix:" + tunnelSocket : "http://127.0.0.1:17473", token);
   await osv.start();
   await mac.start();
   const osvId = await nodeId(osv);
@@ -246,6 +257,7 @@ try {
 } finally {
   tunnel.close();
   cut();
+  rmSync(sshDown, { force: true });
   await osv.cleanup();
   await mac.cleanup();
   await rm(root, { recursive: true, force: true });

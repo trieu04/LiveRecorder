@@ -15,5 +15,8 @@ export const timing = {
   checkBlock: ms(30 * 60000),// no LIVE checks for a machine that keeps failing
   backup: ms(24 * 3600000),  // primary: daily state.sqlite copy
   firstBackup: ms(60000),    // ...the first one a minute after start
+  tunnelRetry: ms(2000),     // ssh restarts after 2, 4, 8 … seconds
+  tunnelMax: ms(60000),      // ...at most a minute apart
+  tunnelStable: ms(60000),   // up this long: the wait starts over
 };
 export const PROTOCOL = "1";

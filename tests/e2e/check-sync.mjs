@@ -85,9 +85,11 @@ try {
     { message: "old session not archived on osv" });
   const oldie = (await sessions(osv)).sessions.find((s) => s.id.startsWith("oldie"));
   assert.equal(oldie.nodeName, "Mac mini");
+  // summary.json goes before the packed interactions, so "saved" can show first.
+  await until(async () => (await osv.get("/data?id=" + oldie.id)).available.includes("interactions.jsonl"),
+    { message: "interactions not on osv" });
   const data = await osv.get("/data?id=" + oldie.id);
   assert.ok(data.rows.some((r) => r.type === "chat"));
-  assert.ok(data.available.includes("interactions.jsonl"));
   // Sent packed; the file on the Mac stays as it was.
   const download = await fetch(osv.url + "/download?id=" + oldie.id + "&file=interactions.jsonl");
   assert.equal(await download.text(), rawText);

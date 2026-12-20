@@ -190,6 +190,24 @@ try {
   await osv.post(`/transfer?name=homeplan&to=${macId}`);
   await until(async () => (await plan(osv, "homeplan")).owner === macId, { message: "homeplan not back" });
 
+  step("Ưu tiên ghi hình và sửa cài đặt riêng của máy khác");
+  await osv.post(`/nodes?id=${osvId}&videoPriority=2`);
+  await osv.post(`/nodes?id=${macId}&videoPriority=1`);
+  await until(async () => (await sessions(osv)).nodes.find((n) => n.id === macId)?.videoPriority === 1, { message: "priority not in load" });
+  await osv.live(["v3"]);
+  const v3 = await osv.post(`/start?name=v3&when=now&quality=sd`);
+  assert.equal(v3.node, macId, "video did not go to the machine with priority 1");
+  await until(async () => (await sessions(mac)).active.some((id) => id.startsWith("v3")), { message: "v3 not on mac" });
+  await osv.live([]);
+  await until(async () => !(await sessions(mac)).active.length, { message: "v3 did not end" });
+  const wanted = { quality: "sd", adaptive: false, interval: "45", previewMinutes: 0, minutes: 42 };
+  const queued = await osv.post(`/node-command?node=${macId}`, { type: "setLocal", key: "defaults", value: wanted });
+  assert.ok(queued.queued);
+  await until(async () => (await mac.get("/sessions")).recordingSettings?.defaults?.minutes === 42, { message: "mac defaults not changed" });
+  await until(async () => (await sessions(osv)).nodes.find((n) => n.id === macId)?.local?.defaults?.minutes === 42,
+    { message: "mac settings not reported to osv" });
+  await assert.rejects(osv.post(`/node-command?node=${macId}`, { type: "start", config: { name: "x" } }), /không hợp lệ/);
+
   step("Máy phụ ngoại tuyến 5 phút (thu nhỏ) thì lịch sang máy chính, nối lại thì về");
   await osv.post(`/nodes?id=${osvId}&maxJobs=4`);
   cut();

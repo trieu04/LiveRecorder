@@ -19,7 +19,7 @@ export const tables = {
   settings: { key: ["key"], entity: "option" },
 };
 const columns = {
-  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "media_token", "last_seen", "revoked_at", "rev"],
+  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "video_priority", "media_token", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
   channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "node", "rev"],
@@ -267,6 +267,7 @@ const handlers = {
       if (p.max_jobs !== undefined) next.max_jobs = int(p.max_jobs, 0, 100, "Số kênh dữ liệu tối đa phải từ 0 đến 100.");
       if (p.max_video !== undefined) next.max_video = int(p.max_video, 0, 100, "Số kênh hình tối đa phải từ 0 đến 100.");
       if (p.name !== undefined) next.name = String(p.name).trim().slice(0, 64) || current.name;
+      if (p.video_priority !== undefined) next.video_priority = int(p.video_priority, 0, 9, "Thứ tự ưu tiên video phải từ 0 đến 9.");
       if (p.label !== undefined) next.label = p.label === null || p.label === "" ? null : nodeLabel(p.label);
       if (p.color !== undefined) {
         if (p.color !== null && p.color !== "" && !nodeColors.includes(p.color)) throw Error("Màu máy không hợp lệ.");
@@ -377,7 +378,7 @@ export function mediaTokens(db) {
 }
 
 export function nodes(db) {
-  return db.all("SELECT id, name, role, max_jobs, max_video, label, color, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
+  return db.all("SELECT id, name, role, max_jobs, max_video, label, color, video_priority, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
 }
 
 // Outbox (secondary).

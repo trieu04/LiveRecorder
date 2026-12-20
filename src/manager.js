@@ -7,7 +7,9 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
-import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
+import { configure, currentDisk, indexSessions, recordingRoot, storage } from "./storage.js";
+import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
+import { parseInterval, prepare } from "./media.js";
 import { Ingester, ingestSystem, openEvents } from "./db/events.js";
 import { bumpRev, isVideo, nodeBadge, plans as allPlans, setRuntime } from "./db/state.js";
 import { Hub, startSyncServer } from "./sync/server.js";
@@ -105,6 +107,7 @@ async function runManager() {
     return running(video) >= (video ? maxVideo() : maxJobs());
   };
   const finite = (n) => (Number.isFinite(n) ? n : null);
+  const preparing = new Set();
   const checks = new LiveChecks(readChecks());
   // LIVE state is separate from recording: one answer per channel, shared by
   // auto plans and saved channels, so a channel never costs two requests.
@@ -444,7 +447,22 @@ async function runManager() {
       lives: Object.fromEntries(lives),
       checkErrors,
       checkErrorAt,
+      local: localSettings(),
     };
+  }
+  // This machine's own settings, shown and edited on the web of another one.
+  function localSettings() {
+    try {
+      const { disk, options } = storage();
+      return {
+        defaults: readRecordingSettings().defaults,
+        checks: checks.settings,
+        storage: { disk, options: options.map(({ name, folder, free, online }) => ({ name, folder, free: free ?? null, online })) },
+        preparing: [...preparing],
+      };
+    } catch {
+      return null;
+    }
   }
   // Newest answer per channel from every machine.
   function mergedLives() {
@@ -463,10 +481,46 @@ async function runManager() {
         label: seen?.label ?? nodeBadge(ownRow() ?? node, list.length).label,
         color: seen?.color ?? nodeBadge(ownRow() ?? node, list.length).color,
         maxVideo: ownRow()?.max_video ?? null, online: true, jobs: running(false), videoJobs: running(true),
-        recording: [...jobs.keys()], plans: plans.size };
+        recording: [...jobs.keys()], plans: plans.size, local: localSettings(), videoPriority: ownRow()?.video_priority ?? 1 };
       return [...list.filter((n) => n.id !== node.id), own];
     }
     return [];
+  }
+  // HLS for a finished video, asked from the web of another machine.
+  function prepareSession(id, interval = 30) {
+    if (typeof id !== "string" || !/^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/.test(id)) return { error: "Phiên không hợp lệ" };
+    const dir = indexSessions().get(id)?.dir;
+    if (!dir || !existsSync(join(dir, "video.mkv"))) return { error: "Không có video của phiên này trên máy" };
+    if ([...jobs.values()].some((j) => j.id === id) || preparing.has(id)) return { error: "Phiên đang ghi hoặc đang xử lý" };
+    let seconds;
+    try {
+      seconds = parseInterval(String(interval));
+    } catch (error) {
+      return { error: error.message };
+    }
+    preparing.add(id);
+    prepare(dir, seconds)
+      .catch((error) => systemEvent("prepareError", { folder: id, error: error.message }))
+      .finally(() => preparing.delete(id));
+    return {};
+  }
+  function setLocal(key, value) {
+    try {
+      return applyLocal(key, value);
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+  function applyLocal(key, value) {
+    if (key === "defaults") return saveRecordingSettings({ defaults: value }).defaults;
+    if (key === "checks") return (checks.settings = saveChecks(value));
+    if (key === "storage") {
+      const disk = String(value?.disk ?? "");
+      if (!storage().options.some((o) => o.name === disk && o.online)) return { error: "Không thể dùng ổ này" };
+      configure(disk, value?.folder ?? null);
+      return {};
+    }
+    return { error: "Cài đặt không hợp lệ" };
   }
   // Commands sent by the primary (or by itself when it picked this machine).
   function runCommand(command) {
@@ -485,6 +539,8 @@ async function runManager() {
       localRound((command.names ?? []).filter((name) => typeof name === "string" && /^\w[\w.]{0,63}$/.test(name)));
       return {};
     }
+    if (command.type === "prepare") return prepareSession(command.id, command.interval);
+    if (command.type === "setLocal") return setLocal(command.key, command.value);
     if (command.type === "recordPlan") {
       reload();
       const key = command.name;
@@ -544,6 +600,19 @@ async function runManager() {
         : undefined;
       checkSaved(names);
       return {};
+    }
+    // A command for one machine from the web: prepare, setLocal, checkSaved.
+    if (command === "remote") {
+      const { node: to, command: cmd } = data ?? {};
+      if (!["prepare", "setLocal", "checkSaved"].includes(cmd?.type)) return { error: "Lệnh không hợp lệ" };
+      if (to === node.id) return runCommand(cmd) ?? {};
+      if (hub) {
+        if (!hub.members().some((n) => n.id === to)) return { error: "Không tìm thấy máy" };
+        if (!hub.online(to)) return { error: "Máy đó đang ngoại tuyến" };
+        return { ...hub.send(to, cmd), queued: true };
+      }
+      if (!client?.online) return { error: "Mất kết nối máy chính" };
+      return { ...(await client.request("/sync/command", { method: "POST", body: { node: to, command: cmd } })), queued: true };
     }
     if (command === "checks") {
       checks.settings = saveChecks(data);

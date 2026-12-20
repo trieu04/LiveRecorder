@@ -26,6 +26,8 @@ export const sessionFiles = {
   "avatar.jpg": "media/avatar.jpg",
   "thumbnail.jpg": "media/thumbnail.jpg",
 };
+// Commands one machine may send another through the primary.
+export const remoteCommands = ["stop", "start", "checkSaved", "prepare", "setLocal"];
 export const archiveDir = (nodeId, folder) => dataPath("archive", nodeId, ...(folder ? [folder] : []));
 export const blobPath = (sha) => dataPath("blobs", sha);
 // Room for one more recording of this quality: data-only and video
@@ -72,6 +74,11 @@ export class Hub {
       return {
         id: n.id, name: n.name, role: n.role, maxJobs: n.max_jobs, maxVideo: n.max_video, online,
         ...nodeBadge(n, i),
+        videoPriority: n.video_priority ?? 1,
+        // This machine's own settings (defaults, LIVE checks, storage), edited
+        // from the web through commands.
+        local: report?.local ?? null,
+        version: report?.version ?? null,
         jobs: online ? (report?.jobs ?? []).filter((j) => !isVideo(j.quality)).length : 0,
         videoJobs: online ? (report?.jobs ?? []).filter((j) => isVideo(j.quality)).length : 0,
         recording: online ? (report?.jobs ?? []).map((j) => j.name) : [],
@@ -88,7 +95,8 @@ export class Hub {
   }
 
   // Machines that can take a recording now. by = "plans" when creating a plan,
-  // "jobs" for an immediate recording. Ties: more free slots, then the primary.
+  // "jobs" for an immediate recording. A recording with a picture goes to the
+  // smallest video_priority first. Ties: lower load, more free slots, then the primary.
   choose({ quality } = {}, { by = "jobs", exclude = [] } = {}) {
     const video = isVideo(quality);
     const cap = (n) => (video ? n.maxVideo : n.maxJobs);
@@ -96,6 +104,7 @@ export class Hub {
     const free = (n) => cap(n) - (video ? n.videoJobs : n.jobs);
     const candidates = this.load().filter((n) => n.online && !exclude.includes(n.id) && fits(n, quality));
     candidates.sort((a, b) =>
+      (video ? a.videoPriority - b.videoPriority : 0) ||
       used(a) / cap(a) - used(b) / cap(b) ||
       free(b) - free(a) ||
       (b.role === "primary") - (a.role === "primary"));
@@ -312,6 +321,7 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", s
           checkErrorAt: Number(body.checkErrorAt) || 0,
           pending: Number(body.pending) || 0,
           version: body.version,
+          local: body.local && typeof body.local === "object" ? body.local : null,
         });
         db.run("UPDATE nodes SET last_seen = ? WHERE id = ?", Date.now(), peer.id);
         return send(200, { lives: hub.lives(), nodes: hub.load(), now: Date.now() });
@@ -328,7 +338,7 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", s
       }
       if (path === "/sync/command" && req.method === "POST") {
         const { node: to, command } = await readJson(req);
-        if (!["stop", "start", "checkSaved"].includes(command?.type) || !hub.members().some((n) => n.id === to))
+        if (!remoteCommands.includes(command?.type) || !hub.members().some((n) => n.id === to))
           return send(400, { error: "Lệnh không hợp lệ." });
         if (!hub.online(to)) return send(409, { error: "Máy đó đang ngoại tuyến." });
         return send(200, hub.send(to, command) ?? {});

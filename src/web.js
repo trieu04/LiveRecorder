@@ -568,12 +568,31 @@ const server = createServer(async (req, res) => {
         if (url.searchParams.has("name")) payload.name = url.searchParams.get("name");
         if (url.searchParams.has("label")) payload.label = url.searchParams.get("label");
         if (url.searchParams.has("color")) payload.color = url.searchParams.get("color");
+        if (url.searchParams.has("videoPriority")) payload.video_priority = Number(url.searchParams.get("videoPriority"));
         try {
           change("node", id, "set", payload);
           return send({});
         } catch (error) {
           return send({ error: error.message }, 400);
         }
+      }
+      // A command for one machine: prepare a video, or change its own settings.
+      if (path === "/node-command") {
+        if (!snapshot.online) return send({ error: offlineMessage }, 503);
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 256 * 1024) return send({ error: "Lệnh quá lớn." }, 413);
+        }
+        let command;
+        try {
+          command = JSON.parse(body);
+        } catch {
+          return send({ error: "Lệnh không hợp lệ." }, 400);
+        }
+        const result = await requestManager("remote", { node: url.searchParams.get("node") ?? "", command });
+        return send(result, result.error ? 409 : 200);
       }
       if (path === "/transfer") {
         const result = await requestManager("transfer", { name: url.searchParams.get("name") ?? "", to: url.searchParams.get("to") ?? "" });

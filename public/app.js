@@ -3714,7 +3714,7 @@ function renderNodes() {
   // Keep inputs the user is typing into.
   if (nodeEdits.size) return;
   const editable = state.node?.role === "primary";
-  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Nhãn</th><th>Đang ghi</th><th>Lịch</th><th>Kênh dữ liệu</th><th>Kênh hình</th><th></th></tr></thead><tbody>
+  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Nhãn</th><th>Đang ghi</th><th>Lịch</th><th>Kênh dữ liệu</th><th>Kênh hình</th><th title="Số nhỏ hơn được chọn trước khi ghi kênh có hình">Ưu tiên hình</th><th></th></tr></thead><tbody>
     ${nodes.map((n) => `<tr data-node="${n.id}">
       <td>${icon(n.online ? "circle-check" : "circle-off")} ${nodeBadge(n.id)} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === state.node?.id ? ' <small class="inline">(máy này)</small>' : ""}
         ${n.online ? "" : `<small>Ngoại tuyến${n.lastSeen ? " từ " + localTime(n.lastSeen) : ""}</small>`}
@@ -3724,6 +3724,7 @@ function renderNodes() {
       <td>${nodeLoad(n)}</td><td>${n.plans ?? 0}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số kênh dữ liệu tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxVideo ?? 0}" data-max-video aria-label="Số kênh có hình tối đa của ${attr(n.name)}">` : n.maxVideo ?? "∞"}</td>
+      <td>${editable ? `<input type="number" min="0" max="9" value="${n.videoPriority ?? 1}" data-video-priority aria-label="Ưu tiên ghi hình của ${attr(n.name)}">` : n.videoPriority ?? 1}</td>
       <td>${editable ? `<button type="button" data-save-node>Lưu</button>` : ""}</td></tr>`).join("")}
   </tbody></table>`;
   icons();
@@ -3744,6 +3745,7 @@ $("nodeList").onclick = async (event) => {
       maxVideo: row.querySelector("[data-max-video]").value,
       label: row.querySelector("[data-label]").value,
       color: row.querySelector("[data-color]").value,
+      videoPriority: row.querySelector("[data-video-priority]").value,
     }), true);
     nodeEdits.delete(row.dataset.node);
     $("syncState").textContent = "Đã lưu.";

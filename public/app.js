@@ -1140,6 +1140,18 @@ const labels = {
 // Several machines share the work once a primary has secondaries.
 const multiNode = () => (state.nodes?.length ?? 0) > 1;
 const nodeById = (id) => state.nodes?.find((n) => n.id === id);
+const nodeColors = ["blue", "teal", "amber", "green", "purple", "coral"];
+// The same badge for a machine everywhere: label (OSV, FD, MAC) in its color.
+// The machine this page runs on: with data from osv, the Mac itself.
+const selfId = () => state.remote?.node?.id ?? state.node?.id;
+function nodeBadge(id, fallbackName) {
+  const index = state.nodes?.findIndex((n) => n.id === id) ?? -1;
+  const n = index >= 0 ? state.nodes[index] : id === state.node?.id ? state.node : null;
+  const name = n?.name ?? fallbackName ?? "máy khác";
+  const label = n?.label || String(name).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "?";
+  const color = nodeColors.includes(n?.color) ? n.color : nodeColors[Math.max(index, 0) % nodeColors.length];
+  return `<span class="nodeBadge node-${color}" title="${attr(name)}${id && id === selfId() ? " · máy này" : ""}">${esc(label)}</span>`;
+}
 // Data-only and video recordings have separate limits.
 // The machine a channel row belongs to: where it records, else its plan's owner.
 const channelNodeOf = (item) =>
@@ -1633,7 +1645,7 @@ function historyHTML(s) {
       <div class="facts">${icon("layers-3")}${type} ${icon("users")}${fmt(s.viewers)}
         <small>${bytes(storageSize(s))}</small></div>
       ${s.roomId ? `<small class="roomNumber">Phòng ${esc(s.roomId)}</small>` : ""}
-      ${s.nodeName ? `<small class="nodeName">${icon("server")}Ghi trên ${esc(s.nodeName)}</small>` : ""}
+      ${s.nodeName ? `<small class="nodeName">${nodeBadge(s.node, s.nodeName)}Ghi trên ${esc(s.nodeName)}</small>` : ""}
       ${joined ? `<small>Đã nối ${recordings.length} lần ghi</small>
         <div class="ribbon">${recordings.map((r, i) => `<i style="flex:${r.playMs || r.ms || 1}" title="Lần ${i + 1} · ${time(r.playMs || r.ms)}"></i>`).join("")}</div>` : ""}
     </div>
@@ -2076,7 +2088,7 @@ function channelHTML(item) {
       activity.push(line("clock-3", statusText, "", " strong"));
     }
     // Same red badge as a recording here; the other machine shares no running time.
-    if (remote) activity.push(`<span class="recordTime live" title="Đang ghi trên máy ${attr(remote.nodeName)}">Đang ghi trên ${esc(remote.nodeName)}</span>`);
+    if (remote) activity.push(`<span class="recordTime live" title="Đang ghi trên máy ${attr(remote.nodeName)}">${nodeBadge(remote.node, remote.nodeName)}Đang ghi trên ${esc(remote.nodeName)}</span>`);
     activity.push(session?.started
       ? line("history", "Gần nhất " + localTime(session.started), stamp(session))
       : line("history", "Chưa có phiên"));
@@ -2203,7 +2215,7 @@ function channelDetails(user) {
     status = `<strong class="recBadge">Đang ghi</strong> · ${how} · ${time(session.ms)}`;
   } else if (remote) {
     heading = "Cấu hình đang chạy";
-    status = `<strong class="recBadge">Đang ghi trên ${esc(remote.nodeName)}</strong>`;
+    status = `<strong class="recBadge">Đang ghi trên ${esc(remote.nodeName)}</strong> ${nodeBadge(remote.node, remote.nodeName)}`;
   } else if (plan) {
     heading = "Cấu hình đang chạy";
     const wait = plan.status === "retry" ? "Chờ lượt thử lại"
@@ -2224,9 +2236,9 @@ function channelDetails(user) {
     : !hasVideo(cfg.quality) ? "Chỉ ảnh bìa"
     : cfg.interval ? `Ảnh mỗi ${cfg.interval} giây` : "Tắt chụp ảnh";
   // Always shown, also when no machine is picked and the load decides.
-  const machine = session ? esc(state.node?.name || "Máy này")
-    : remote ? esc(remote.nodeName || "Máy khác")
-    : plan ? (plan.ownerName ? esc(plan.ownerName) : "Đang chọn máy") +
+  const machine = session ? nodeBadge(state.node?.id) + esc(state.node?.name || "Máy này")
+    : remote ? nodeBadge(remote.node, remote.nodeName) + esc(remote.nodeName || "Máy khác")
+    : plan ? (plan.ownerName ? nodeBadge(plan.owner, plan.ownerName) + esc(plan.ownerName) : "Đang chọn máy") +
       (plan.home && plan.home !== plan.owner ? " · máy nhà " + esc(nodeById(plan.home)?.name ?? "") : "")
     : savedNodeText(key) + (savedNode(key) ? "" : multiNode() ? " · máy chính chọn theo tải" : " · máy này");
   const where = job?.folder || plan?.folder || job?.disk || plan?.disk;
@@ -3688,6 +3700,7 @@ $("settingsTab").onclick = () => {
   loadSystemLog();
 };
 
+const nodeColorNames = { blue: "Lam", teal: "Ngọc", amber: "Hổ phách", green: "Lục", purple: "Tím", coral: "San hô" };
 // Machines: load ("osv 6/16"), capacity and video. Edited on the primary.
 const nodeEdits = new Set();
 function renderNodes() {
@@ -3703,18 +3716,183 @@ function renderNodes() {
   // Keep inputs the user is typing into.
   if (nodeEdits.size) return;
   const editable = state.node?.role === "primary";
-  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Đang ghi</th><th>Lịch</th><th>Kênh dữ liệu</th><th>Kênh hình</th><th></th></tr></thead><tbody>
+  $("nodeList").innerHTML = `<table class="nodeTable"><thead><tr><th>Máy</th><th>Nhãn</th><th>Đang ghi</th><th>Lịch</th><th>Kênh dữ liệu</th><th>Kênh hình</th><th title="Số nhỏ hơn được chọn trước khi ghi kênh có hình">Ưu tiên hình</th><th></th></tr></thead><tbody>
     ${nodes.map((n) => `<tr data-node="${n.id}">
-      <td>${icon(n.online ? "circle-check" : "circle-off")} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === state.node?.id ? ' <small class="inline">(máy này)</small>' : ""}
+      <td>${icon(n.online ? "circle-check" : "circle-off")} ${nodeBadge(n.id)} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === selfId() ? ' <small class="inline">(máy này)</small>' : ""}
         ${n.online ? "" : `<small>Ngoại tuyến${n.lastSeen ? " từ " + localTime(n.lastSeen) : ""}</small>`}
         ${n.checkBlocked ? "<small>Tạm không giao kiểm tra LIVE (lỗi liên tiếp)</small>" : ""}</td>
+      <td>${editable ? `<input class="nodeLabelInput" maxlength="4" value="${attr(n.label ?? "")}" data-label aria-label="Nhãn của ${attr(n.name)}">
+        <select data-color aria-label="Màu của ${attr(n.name)}">${nodeColors.map((c) => `<option value="${c}" ${c === n.color ? "selected" : ""}>${nodeColorNames[c]}</option>`).join("")}</select>` : nodeBadge(n.id)}</td>
       <td>${nodeLoad(n)}</td><td>${n.plans ?? 0}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số kênh dữ liệu tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxVideo ?? 0}" data-max-video aria-label="Số kênh có hình tối đa của ${attr(n.name)}">` : n.maxVideo ?? "∞"}</td>
+      <td>${editable ? `<input type="number" min="0" max="9" value="${n.videoPriority ?? 1}" data-video-priority aria-label="Ưu tiên ghi hình của ${attr(n.name)}">` : n.videoPriority ?? 1}</td>
       <td>${editable ? `<button type="button" data-save-node>Lưu</button>` : ""}</td></tr>`).join("")}
   </tbody></table>`;
   icons();
 }
+// Each machine's own defaults and disk, from its last report. Saving sends
+// the machine a command through the primary.
+const nodeSettingEdits = new Set();
+function renderNodeSettings() {
+  const nodes = (state.nodes ?? []).filter((n) => n.local);
+  $("nodeSettings").closest("article").querySelector("h3 + p").hidden = !nodes.length;
+  $("nodeSettings").previousElementSibling.previousElementSibling.hidden = !nodes.length;
+  if (nodeSettingEdits.size) return;
+  $("nodeSettings").innerHTML = nodes.map((n) => {
+    const d = n.local.defaults ?? {};
+    const disks = (n.local.storage?.options ?? []).filter((o) => o.online);
+    return `<form class="nodeSettings" data-node-settings="${attr(n.id)}">
+      <h4>${nodeBadge(n.id)} ${esc(n.name)}${n.online ? "" : ' <small class="inline">(ngoại tuyến)</small>'}</h4>
+      <label>Nội dung mặc định<select name="quality">${Object.entries(qualityNames).map(([q, label]) =>
+        `<option value="${q}" ${q === (d.quality ?? "best") ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
+      <label>Chụp ảnh mỗi (giây)<input name="interval" type="number" min="0" max="3600" value="${attr(d.interval ?? 30)}"></label>
+      <label>Kiểm tra ảnh LIVE (phút)<input name="previewMinutes" type="number" min="0" max="1440" value="${attr(d.previewMinutes ?? 0)}"></label>
+      <label>Độ dài đoạn (phút)<input name="minutes" type="number" min="1" max="999" value="${attr(d.minutes ?? 30)}"></label>
+      <label><span><input name="adaptive" type="checkbox" ${d.adaptive ? "checked" : ""}> Tự điều chỉnh chất lượng</span></label>
+      <label>Ổ lưu<select name="disk">${disks.map((o) =>
+        `<option value="${attr(o.name)}" ${o.name === (n.local.storage?.disk ?? "") ? "selected" : ""}>${esc(o.name || "Thư mục mặc định")}${o.free != null ? " · còn " + (o.free / 1024 ** 3).toFixed(0) + " GB" : ""}</option>`).join("")}</select></label>
+      <button type="submit" ${n.online ? "" : "disabled"}>Lưu cho ${esc(n.name)}</button>
+      <span role="status"></span>
+    </form>`;
+  }).join("");
+  icons();
+}
+$("nodeSettings").addEventListener("input", (event) => {
+  const form = event.target.closest("[data-node-settings]");
+  if (form) nodeSettingEdits.add(form.dataset.nodeSettings);
+});
+$("nodeSettings").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const id = form.dataset.nodeSettings;
+  const n = state.nodes.find((x) => x.id === id);
+  const status = form.querySelector("[role=status]");
+  const button = form.querySelector("button");
+  button.disabled = true;
+  status.textContent = "Đang gửi…";
+  try {
+    const f = form.elements;
+    await api("/node-command?node=" + encodeURIComponent(id), true, { type: "setLocal", key: "defaults", value: {
+      quality: f.quality.value, adaptive: f.adaptive.checked, interval: String(f.interval.value),
+      previewMinutes: String(f.previewMinutes.value), minutes: Number(f.minutes.value),
+    } });
+    if (f.disk.value !== (n?.local?.storage?.disk ?? ""))
+      await api("/node-command?node=" + encodeURIComponent(id), true, { type: "setLocal", key: "storage", value: { disk: f.disk.value } });
+    nodeSettingEdits.delete(id);
+    status.textContent = "Đã gửi. Máy đó báo lại trong vài giây.";
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// The bar above every page: each machine, and whether this page can still
+// reach the primary.
+function renderMachineBar() {
+  const nodes = state.nodes ?? [];
+  const remote = state.remote;
+  $("machineBar").hidden = nodes.length < 2 && !remote;
+  if ($("machineBar").hidden) return;
+  const tunnelDown = (id) => remote?.media?.find((m) => m.id === id && m.id !== remote.node.id && m.state !== "up");
+  $("machineBar").innerHTML = nodes.map((n) => `<span class="machine">
+      <span class="dot ${n.online ? "" : "off"}" aria-hidden="true"></span>${nodeBadge(n.id)} ${esc(n.name)}
+      <small>${n.online ? nodeLoad(n) : "ngoại tuyến"}${tunnelDown(n.id) ? " · chưa xem được ảnh và video" : ""}</small>
+    </span>`).join("")
+    + (remote && !remote.online
+      ? `<span class="readOnly">Mất kết nối máy chính từ ${localTime(remote.since)}${remote.cachedAt ? ", đang xem dữ liệu lúc " + localTime(remote.cachedAt) : ""}. Chưa sửa hay ghi được gì cho tới khi nối lại.</span>`
+      : "");
+  icons();
+}
+
+// "Đang LIVE": every recording on every machine, with a button to follow it.
+let liveNowAt = 0;
+let liveNowMissing = false;
+async function loadLiveNow() {
+  if (liveNowMissing || Date.now() - liveNowAt < 5000) return;
+  liveNowAt = Date.now();
+  let data;
+  try {
+    const r = await fetch("/live-now");
+    if (r.status === 404) return void (liveNowMissing = true);
+    data = await r.json();
+  } catch {
+    return;
+  }
+  const jobs = data.jobs ?? [];
+  $("liveNowArticle").hidden = !jobs.length;
+  $("liveNowCount").textContent = jobs.length || "";
+  $("liveNowList").innerHTML = `<table class="liveNowTable"><thead><tr><th>Kênh</th><th>Máy</th><th>Chế độ</th><th>Bắt đầu</th><th></th></tr></thead><tbody>
+    ${jobs.map((j) => `<tr>
+      <td>@${esc(j.name)}</td><td>${nodeBadge(j.node, j.nodeName)} ${esc(j.nodeName ?? "")}</td>
+      <td>${esc(qualityNames[j.quality] ?? "")}</td><td>${j.started ? localTime(j.started) : ""}</td>
+      <td>${j.id ? `<button type="button" data-follow="${attr(j.id)}" data-follow-name="${attr(j.name)}">${icon("eye")}Theo dõi</button>` : ""}</td>
+    </tr>`).join("")}</tbody></table>`;
+  icons();
+}
+$("liveNowList").onclick = (event) => {
+  const button = event.target.closest("[data-follow]");
+  if (button) openFollow(button.dataset.follow, button.dataset.followName);
+};
+
+// Following a LIVE as it happens: comments, gifts and viewers from the
+// journal, read from the recording machine (or osv's copy, up to 30 s late).
+let followStream = null;
+const followTypes = { chat: "", gift: "tặng", member: "vào phòng", like: "thả tim", follow: "theo dõi", share: "chia sẻ", social: "", questionNew: "hỏi" };
+function openFollow(sessionId, channel) {
+  followStream?.close();
+  $("followTitle").querySelector("span").textContent = "@" + channel;
+  $("followSource").textContent = "Đang kết nối…";
+  $("followSource").classList.remove("late");
+  $("followStats").textContent = "";
+  $("followList").replaceChildren();
+  if (!$("follow").open) $("follow").showModal();
+  icons();
+  followStream = new EventSource("/follow?id=" + encodeURIComponent(sessionId));
+  followStream.addEventListener("source", (event) => {
+    const source = JSON.parse(event.data);
+    $("followSource").textContent = source.error ?? (source.direct
+      ? `Trực tiếp từ máy ${source.name}`
+      : `Đang đọc bản sao ở ${source.name}, có thể trễ đến 30 giây`);
+    $("followSource").classList.toggle("late", !source.direct);
+  });
+  followStream.addEventListener("lines", (event) => {
+    const items = [];
+    for (const line of JSON.parse(event.data)) {
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (row.viewers != null || row.hearts != null)
+        $("followStats").textContent = [row.viewers != null ? row.viewers.toLocaleString("vi-VN") + " người xem" : "",
+          row.hearts != null ? row.hearts.toLocaleString("vi-VN") + " tim" : ""].filter(Boolean).join(" · ");
+      if (!(row.type in followTypes) || (row.type === "like" && !row.nickname)) continue;
+      const who = row.nickname || row.username || "";
+      const what = row.type === "chat" ? row.comment
+        : row.type === "gift" ? `${followTypes.gift} ${row.gift ?? "quà"}${row.repeatCount > 1 ? " ×" + row.repeatCount : ""}`
+        : row.type === "questionNew" ? `${followTypes.questionNew}: ${row.comment ?? ""}`
+        : followTypes[row.type] || row.comment || row.type;
+      const li = document.createElement("li");
+      li.innerHTML = `<time>${new Date(row.at).toLocaleTimeString("vi-VN")}</time><span><b>${esc(who)}</b> ${esc(what ?? "")}</span>`;
+      items.push(li);
+    }
+    if (!items.length) return;
+    const list = $("followList");
+    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 20;
+    list.append(...items);
+    while (list.children.length > 300) list.firstChild.remove();
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  });
+}
+$("closeFollow").onclick = () => $("follow").close();
+$("follow").addEventListener("close", () => {
+  followStream?.close();
+  followStream = null;
+});
+
 $("nodeList").addEventListener("input", (event) => {
   const row = event.target.closest("[data-node]");
   if (row) nodeEdits.add(row.dataset.node);
@@ -3729,6 +3907,9 @@ $("nodeList").onclick = async (event) => {
       id: row.dataset.node,
       maxJobs: row.querySelector("[data-max-jobs]").value,
       maxVideo: row.querySelector("[data-max-video]").value,
+      label: row.querySelector("[data-label]").value,
+      color: row.querySelector("[data-color]").value,
+      videoPriority: row.querySelector("[data-video-priority]").value,
     }), true);
     nodeEdits.delete(row.dataset.node);
     $("syncState").textContent = "Đã lưu.";
@@ -4249,7 +4430,8 @@ async function refresh() {
     const syncText = sync?.role === "secondary"
       ? sync.online ? "" : " · Mất kết nối máy chính" + (sync.pending ? ` (${sync.pending} thay đổi chờ gửi)` : "")
       : "";
-    $("status").textContent =
+    const remoteOff = state.remote && !state.remote.online;
+    $("status").textContent = remoteOff ? "Mất kết nối máy chính · chỉ xem" :
       (state.recorderOnline === false
         ? "Bộ ghi đang tắt"
         : state.active.length
@@ -4257,6 +4439,14 @@ async function refresh() {
           : "Sẵn sàng") + syncText;
     $("status").classList.toggle("syncOffline", !!syncText);
     renderNodes();
+    renderNodeSettings();
+    renderMachineBar();
+    if (state.remote) {
+      const primary = state.nodes?.find((n) => n.role === "primary");
+      $("settingsTarget").hidden = false;
+      $("settingsTarget").textContent = `Trang này lấy dữ liệu từ máy chính ${primary?.name ?? ""}. Kiểm tra LIVE, Ghi và xem lại, Lưu trữ bên dưới là cài đặt của máy đó; cài đặt của từng máy ở mục Máy ghi.`;
+    }
+    if (!$("library").hidden) void loadLiveNow();
     if (listing()) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
     } else if (!$("statsPage").hidden) {

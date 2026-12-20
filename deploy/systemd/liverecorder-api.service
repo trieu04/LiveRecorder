@@ -1,0 +1,20 @@
+# Primary (osv): data API on the Unix socket .recorder/api.sock (0600), no page.
+# The web runs on the Mac and reaches it through its own SSH tunnel
+# (pnpm node:web ssh://osv/<abs path>/.recorder/api.sock). See docs/multi-server-web.md.
+# User unit: copy to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload
+#   systemctl --user disable --now liverecorder-web   # the old web is not needed here
+#   systemctl --user enable --now liverecorder-api
+[Unit]
+Description=LiveRecorder api
+After=liverecorder-recorder.service
+
+[Service]
+WorkingDirectory=%h/LiveRecorder
+Environment=LIVE_RECORDER_HOME=%h/LiveRecorder
+ExecStart=/usr/bin/env node src/web.js --api
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

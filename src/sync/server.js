@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  applyOp, bumpRev, changesSince, currentRev, isVideo, nodes as listNodes, plans as listPlans,
+  applyOp, bumpRev, changesSince, currentRev, isVideo, nodeBadge, nodes as listNodes, plans as listPlans,
 } from "../db/state.js";
 import { deleteRecording } from "../db/events.js";
 import { compressFile } from "../interactions.js";
 import { dataPath } from "../paths.js";
 import { systemEvent } from "../system-events.js";
 import { PROTOCOL, timing } from "./timing.js";
+import { listenSocket } from "../media-gateway.js";
 
 export const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 export const folderPattern = /^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/;
@@ -25,6 +26,8 @@ export const sessionFiles = {
   "avatar.jpg": "media/avatar.jpg",
   "thumbnail.jpg": "media/thumbnail.jpg",
 };
+// Commands one machine may send another through the primary.
+export const remoteCommands = ["stop", "start", "checkSaved", "prepare", "setLocal"];
 export const archiveDir = (nodeId, folder) => dataPath("archive", nodeId, ...(folder ? [folder] : []));
 export const blobPath = (sha) => dataPath("blobs", sha);
 // Room for one more recording of this quality: data-only and video
@@ -65,11 +68,19 @@ export class Hub {
   load() {
     const owned = new Map();
     for (const plan of listPlans(this.db)) owned.set(plan.owner, (owned.get(plan.owner) ?? 0) + 1);
-    return this.members().map((n) => {
+    return this.members().map((n, i) => {
       const report = this.report(n.id);
       const online = this.online(n.id);
       return {
         id: n.id, name: n.name, role: n.role, maxJobs: n.max_jobs, maxVideo: n.max_video, online,
+        ...nodeBadge(n, i),
+        videoPriority: n.video_priority ?? 1,
+        // This machine's own settings (defaults, LIVE checks, storage), edited
+        // from the web through commands.
+        local: report?.local ?? null,
+        version: report?.version ?? null,
+        tunnels: online ? report?.tunnels ?? [] : [],
+        mediaSocket: report?.mediaSocket ?? null,
         jobs: online ? (report?.jobs ?? []).filter((j) => !isVideo(j.quality)).length : 0,
         videoJobs: online ? (report?.jobs ?? []).filter((j) => isVideo(j.quality)).length : 0,
         recording: online ? (report?.jobs ?? []).map((j) => j.name) : [],
@@ -86,7 +97,8 @@ export class Hub {
   }
 
   // Machines that can take a recording now. by = "plans" when creating a plan,
-  // "jobs" for an immediate recording. Ties: more free slots, then the primary.
+  // "jobs" for an immediate recording. A recording with a picture goes to the
+  // smallest video_priority first. Ties: lower load, more free slots, then the primary.
   choose({ quality } = {}, { by = "jobs", exclude = [] } = {}) {
     const video = isVideo(quality);
     const cap = (n) => (video ? n.maxVideo : n.maxJobs);
@@ -94,6 +106,7 @@ export class Hub {
     const free = (n) => cap(n) - (video ? n.videoJobs : n.jobs);
     const candidates = this.load().filter((n) => n.online && !exclude.includes(n.id) && fits(n, quality));
     candidates.sort((a, b) =>
+      (video ? a.videoPriority - b.videoPriority : 0) ||
       used(a) / cap(a) - used(b) / cap(b) ||
       free(b) - free(a) ||
       (b.role === "primary") - (a.role === "primary"));
@@ -222,9 +235,11 @@ async function readJson(req, limit = 16 << 20) {
 }
 
 // Primary only: answers secondaries that reach 127.0.0.1 through an SSH tunnel.
-export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" }) {
+// Listens on 127.0.0.1:port (port 0 or null: no TCP) and, when socket is
+// given, on that Unix socket (mode 0600) for tunnels that forward sockets.
+export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", socket }) {
   const self = hub.self;
-  const server = createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const send = (status, body) => {
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -308,6 +323,9 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
           checkErrorAt: Number(body.checkErrorAt) || 0,
           pending: Number(body.pending) || 0,
           version: body.version,
+          local: body.local && typeof body.local === "object" ? body.local : null,
+          tunnels: Array.isArray(body.tunnels) ? body.tunnels.slice(0, 8) : [],
+          mediaSocket: typeof body.mediaSocket === "string" && /^\/[^\s:]+\.sock$/.test(body.mediaSocket) ? body.mediaSocket : null,
         });
         db.run("UPDATE nodes SET last_seen = ? WHERE id = ?", Date.now(), peer.id);
         return send(200, { lives: hub.lives(), nodes: hub.load(), now: Date.now() });
@@ -324,7 +342,7 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
       }
       if (path === "/sync/command" && req.method === "POST") {
         const { node: to, command } = await readJson(req);
-        if (!["stop", "start", "checkSaved"].includes(command?.type) || !hub.members().some((n) => n.id === to))
+        if (!remoteCommands.includes(command?.type) || !hub.members().some((n) => n.id === to))
           return send(400, { error: "Lệnh không hợp lệ." });
         if (!hub.online(to)) return send(409, { error: "Máy đó đang ngoại tuyến." });
         return send(200, hub.send(to, command) ?? {});
@@ -395,7 +413,8 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
     } catch (error) {
       send(error.status ?? 500, { error: error.message });
     }
-  });
+  };
+  const server = createServer(handler);
 
   // Deleting on a secondary deletes the copy here as well.
   async function removeRecording(nodeId, op) {
@@ -407,7 +426,13 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1" })
     return { rows: [] };
   }
 
-  server.listen(port, host);
+  if (port) server.listen(port, host);
+  if (socket) {
+    server.unix = createServer(handler);
+    server.unixReady = listenSocket(server.unix, socket).then(
+      () => console.log("Máy chính: socket đồng bộ " + socket),
+      (error) => console.error("Không mở được socket đồng bộ " + socket + ":", error.message));
+  }
   return server;
 }
 

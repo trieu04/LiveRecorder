@@ -119,10 +119,15 @@ export class Instance {
       this.procs.web = proc;
       await ready;
     }
+    if (what.includes("api")) {
+      const { proc, ready } = this.run(["src/web.js", "--api"], /^api: \//);
+      this.procs.api = proc;
+      await ready;
+    }
     return this;
   }
 
-  async stop(what = ["recorder", "web"], signal = "SIGINT") {
+  async stop(what = ["recorder", "web", "api"], signal = "SIGINT") {
     for (const key of what) {
       const proc = this.procs[key];
       if (!proc || proc.exitCode !== null || proc.signalCode) continue;

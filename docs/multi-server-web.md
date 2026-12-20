@@ -1,0 +1,105 @@
+# Web trên Mac, recorder trên server
+
+Thiết kế đã duyệt: "LiveRecorder: đề xuất thiết kế luồng và UI nhiều server" (phương án C sửa đổi). Tài liệu này mô tả phần đã làm và cách dựng trên từng máy. Cơ chế đồng bộ dữ liệu vẫn như `docs/database-design.md`.
+
+## Ba máy
+
+| Máy | Chạy | Giữ tunnel |
+|---|---|---|
+| `osv` (máy chính) | `pnpm run recorder` và `pnpm run api`. Không chạy web | Không |
+| `fd` (máy phụ, ổ HDD) | `pnpm run recorder`. Ưu tiên ghi kênh có hình | Recorder giữ tunnel `fd → osv` tới `sync.sock` |
+| Mac mini | `pnpm run web`. Recorder chỉ chạy khi cần ghi trên Mac | Web giữ tunnel `Mac → osv` tới `api.sock` và tunnel tới `media.sock` của từng máy |
+
+Không máy nào mở cổng TCP ra ngoài. Mọi tunnel chuyển tiếp Unix socket (`ssh -L local.sock:remote.sock`), nên không có cổng cố định để đụng nhau. Socket có quyền `0600`, ai SSH được vào máy mới dùng được.
+
+## Socket trên mỗi máy
+
+| Socket | Do ai mở | Dùng cho |
+|---|---|---|
+| `.recorder/control.sock` | recorder | web hoặc api trên cùng máy điều khiển recorder |
+| `.recorder/sync.sock` | recorder máy chính | máy phụ đồng bộ (cổng TCP 7451 vẫn mở song song, chỉ `127.0.0.1`, để máy phụ cũ chạy tiếp) |
+| `.recorder/media.sock` | recorder mọi máy | đọc ảnh, HLS, `events.jsonl` của phiên trên máy đó. Chỉ đọc, cần `media_token` |
+| `.recorder/api.sock` | `pnpm run api` trên `osv` | web trên Mac đọc và sửa dữ liệu. Giống web cũ nhưng không có trang |
+
+`media_token` được recorder tạo một lần, lưu trong `node.json` và gửi lên máy chính trong bảng `nodes`. Web trên Mac lấy token của mọi máy qua `GET /media-tokens` trên `api.sock`. Token không đi qua trình duyệt.
+
+## Tunnel do tiến trình tự giữ (`src/tunnel.js`)
+
+- Chạy `ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -o ServerAliveInterval=15 -L <socket ở máy này>:<socket ở máy kia> <máy>`.
+- ssh thoát thì chạy lại sau 2, 4, 8 … tối đa 60 giây. Tunnel đứng được một phút thì tính lại từ 2 giây.
+- Máy kia tắt `AllowStreamLocalForwarding` thì ssh báo `administratively prohibited`. Nếu cấu hình có cổng TCP ở máy kia (`remotePort`, hoặc `--tcp-port` khi chạy lệnh), tunnel chuyển sang một cổng ngẫu nhiên còn trống ở `127.0.0.1` máy này.
+- macOS giới hạn đường dẫn socket 104 byte. Socket cục bộ nằm trong `.recorder/` với tên ngắn (`t-sync.sock`, `w-api.sock`, `w-m-<8 ký tự>.sock`).
+- Trạng thái tunnel có trong `list` của recorder, gửi lên máy chính, và hiện trên thanh máy của web.
+- Cần SSH bằng khóa, không hỏi mật khẩu (`BatchMode=yes`). Tên máy là tên trong `~/.ssh/config`.
+
+## Web trên Mac (`src/remote-web.js`)
+
+`pnpm run web` đọc `node.json`. Có `"web": { "api": … }` thì chạy web lấy dữ liệu từ máy chính, không thì chạy web cũ (`src/local-web.js`).
+
+- Trang, script và font phục vụ ngay trên Mac.
+- Dữ liệu JSON đi qua `api.sock`. Mỗi câu trả lời được giữ trong bộ nhớ cùng ETag. Lần sau hỏi kèm `If-None-Match`, không đổi thì `osv` trả 304 và Mac dùng bản đã giữ.
+- Ảnh (bìa, avatar, ảnh chụp, ảnh xem trước) giữ trên đĩa Mac ở `.recorder/web-cache/`, tối đa 2 GB, bỏ ảnh lâu không xem trước. Ảnh lấy từ `osv`, không có thì lấy từ máy đã ghi.
+- Video (HLS) đi thẳng từ máy đã ghi qua `media.sock` của máy đó, không giữ lại. Chuẩn bị HLS cho phiên trên `fd` thì `fd` làm (lệnh `prepare`).
+- Lệnh (ghi, dừng, sửa) luôn gửi tới `osv`, không bao giờ giữ lại.
+- Mất `osv`: trang hiện dữ liệu đã giữ, thanh máy báo "Mất kết nối máy chính", mọi thao tác sửa trả lỗi. Nối lại thì như cũ.
+
+## Theo dõi LIVE
+
+- Trang Kênh có bảng "Đang LIVE": mọi phiên đang ghi trên mọi máy, lấy từ `/v1/status` của từng `media.sock`.
+- Nút "Theo dõi" mở khung bình luận, quà và số người xem. Web trên Mac đọc phần mới của `events.jsonl` từ máy đang ghi mỗi 2 giây (HTTP Range) và đẩy xuống trình duyệt bằng server-sent events.
+- Không tới được máy đang ghi thì đọc bản sao trên `osv` (`GET /journal`), trễ tối đa khoảng 30 giây. Khung theo dõi ghi rõ đang đọc từ đâu.
+
+## Cài đặt từng máy
+
+- Bảng "Máy ghi" có thêm cột "Ưu tiên hình" (`nodes.video_priority`, migration 007). Kênh có hình vào máy có số nhỏ hơn trước, rồi mới xét tải. Đặt `fd` = 1, `osv` = 2.
+- "Cài đặt riêng của từng máy": chế độ ghi mặc định và ổ lưu của mỗi máy. Mỗi máy báo cài đặt của nó qua `/sync/status`. Lưu thì máy chính gửi lệnh `setLocal` cho máy đó. Máy ngoại tuyến thì không sửa được.
+- Nhãn và màu máy (migration 005) hiện ở mọi nơi có tên máy.
+
+## Dựng từng máy
+
+Thứ tự: `osv` trước, rồi `fd`, rồi Mac. Dừng recorder trước khi chạy các lệnh `node:*`.
+
+### `osv`
+
+```sh
+pnpm run recorder        # như cũ, đã là máy chính
+pnpm run api             # thay cho pnpm run web
+pnpm node:invite fd      # in lệnh node:join cho fd, token chỉ hiện một lần
+pnpm node:set fd video_priority=1
+pnpm node:set osv video_priority=2
+```
+
+Bản systemd: `deploy/systemd/liverecorder-recorder.service` và `deploy/systemd/liverecorder-api.service`. Tắt `liverecorder-web.service` trên `osv`.
+
+### `fd`
+
+```sh
+pnpm node:join ssh://osv/<đường dẫn tuyệt đối>/.recorder/sync.sock <token>
+pnpm run recorder
+```
+
+Recorder tự mở tunnel tới `osv`. Không cần `liverecorder-tunnel.service` nữa. Nếu `osv` tắt `AllowStreamLocalForwarding`, thêm `--tcp-port 7451`.
+
+### Mac mini
+
+```sh
+pnpm node:web ssh://osv/<đường dẫn tuyệt đối>/.recorder/api.sock --host fd=fd
+pnpm run web             # mở http://127.0.0.1:7450
+```
+
+`--host <tên máy>=<tên SSH>` khi tên máy trong LiveRecorder khác tên trong `~/.ssh/config`. Mac cần SSH thẳng tới `fd` để xem ảnh, video và theo dõi LIVE trên `fd`. Không có thì vẫn theo dõi được qua bản trên `osv` (trễ hơn). `pnpm node:web off` để quay về web cũ.
+
+Mac chỉ ghi khi cần: cho Mac làm máy phụ như `fd` (`pnpm node:join ssh://osv/…/sync.sock <token>`), chạy recorder trên Mac khi muốn ghi và chọn Mac ở ô "Máy ghi". Khi recorder Mac đang chạy, "Tự chọn theo tải" cũng có thể giao việc cho Mac, nên đặt giới hạn thấp (`pnpm node:set "Mac mini" max_jobs=2 max_video=1`) và "Ưu tiên hình" lớn hơn `fd` và `osv`.
+
+Bản launchd: `deploy/launchd/vn.devt.liverecorder.web.plist`. Bỏ `vn.devt.liverecorder.tunnel.plist` cũ.
+
+## Khác với bản thiết kế
+
+- ETag tính theo nội dung câu trả lời (SHA-1), không theo `meta.rev` cộng bộ đếm sự kiện. Cách này đúng cả với dữ liệu thay đổi liên tục (phiên đang ghi, thống kê) mà không phải theo dõi mọi nguồn thay đổi. Vẫn tiết kiệm băng thông vì câu trả lời không đổi chỉ tốn 304.
+- Cổng TCP 7451 của máy chính vẫn mở song song với `sync.sock` để các máy phụ cũ chạy tiếp trong lúc chuyển.
+
+## Kiểm thử
+
+- `pnpm test`: kiểm thử đơn vị, gồm `tunnel.test.js` (ssh giả), `media-gateway.test.js`, `video-priority.test.js`.
+- `node tests/e2e/check-sync.mjs`, thêm `SYNC_VIA=unix` hoặc `SYNC_VIA=ssh`: đồng bộ hai máy qua TCP, socket, hoặc tunnel do recorder giữ.
+- `node tests/e2e/check-remote.mjs`: `osv` chạy recorder và api, `fd` chạy recorder, Mac chạy web. Kiểm tra api, ETag, ghi trên `fd` từ Mac, theo dõi LIVE khi mất và có lại `fd`, ảnh và HLS, sửa cài đặt `fd`, mất `osv` thì chỉ xem.

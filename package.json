@@ -12,8 +12,10 @@
     "node:list": "node src/node-admin.js list",
     "node:set": "node src/node-admin.js set",
     "node:revoke": "node src/node-admin.js revoke",
+    "node:web": "node src/node-admin.js web",
     "test": "node --test",
     "web": "node src/web.js",
+    "api": "node src/web.js --api",
     "build:shazam": "sh native/build.sh"
   },
   "dependencies": {

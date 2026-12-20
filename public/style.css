@@ -5899,3 +5899,150 @@ dialog:has(.channelCard) {
   font-size: inherit;
   letter-spacing: normal;
 }
+
+/* Machine badge: the same label and color wherever a machine is named. */
+.nodeBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.4em;
+  padding: 0 5px;
+  margin-right: 4px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  letter-spacing: 0.03em;
+  color: #fff;
+  vertical-align: middle;
+}
+.node-blue { background: #2f6fd6; }
+.node-teal { background: #138a83; }
+.node-amber { background: #b7791f; }
+.node-green { background: #2f8a3e; }
+.node-purple { background: #7a4cc2; }
+.node-coral { background: #d0573d; }
+.nodeLabelInput {
+  width: 4.5em;
+  text-transform: uppercase;
+}
+
+/* Machines: the bar above every page, "Đang LIVE" and following a LIVE. */
+#machineBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+#machineBar[hidden] {
+  display: none;
+}
+#machineBar .machine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#machineBar .machine small {
+  color: var(--muted);
+}
+#machineBar .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0e9a6a;
+}
+#machineBar .dot.off {
+  background: #c4c7d4;
+}
+#machineBar .readOnly {
+  flex-basis: 100%;
+  color: #b4231f;
+}
+#liveNowArticle {
+  margin: 0 0 16px;
+}
+#liveNowArticle h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+}
+.liveNowTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.liveNowTable th,
+.liveNowTable td {
+  text-align: left;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+}
+#follow {
+  width: min(640px, 95vw);
+  max-height: 90dvh;
+  font-size: 13px;
+}
+#follow > section {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#followTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 19px;
+}
+#followSource,
+#followStats {
+  margin: 6px 0;
+  color: var(--muted);
+}
+#followSource.late {
+  color: #a06a00;
+}
+#followList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+#followList li {
+  display: flex;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#followList time {
+  color: var(--muted);
+  flex: none;
+}
+.nodeSettings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 12px;
+  align-items: end;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.nodeSettings h4 {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.nodeSettings label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}

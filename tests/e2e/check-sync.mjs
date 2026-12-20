@@ -2,24 +2,37 @@
 // starts standalone with data, joins, and reaches the primary through a TCP
 // proxy that the check can cut, like an SSH tunnel dropping.
 // Usage: node tests/e2e/check-sync.mjs   (VERBOSE=1 prints every log line)
+// SYNC_VIA=unix: the Mac reaches osv's sync.sock through a socket proxy, as
+// with ssh -L local.sock:remote.sock.
+// SYNC_VIA=ssh: the Mac's recorder holds the tunnel itself (a stand-in ssh),
+// joined with ssh://osv/<path>/sync.sock; cutting makes ssh fail and restart.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Instance, codeRoot, until } from "./instance.mjs";
 
 const root = await codeRoot();
+const viaSsh = process.env.SYNC_VIA === "ssh";
+const sshDown = join(tmpdir(), "lr-ssh-down-" + process.pid);
 const osv = new Instance(root, "osv", { port: 17470, syncPort: 17471 });
-const mac = new Instance(root, "mac", { port: 17472 });
+const mac = new Instance(root, "mac", {
+  port: 17472,
+  env: viaSsh ? { LIVE_RECORDER_SSH: fileURLToPath(new URL("../fixtures/fake-ssh.mjs", import.meta.url)), FAKE_SSH_DOWN: sshDown } : {},
+});
 const quick = { minutes: 5, gapSeconds: 1, jitterSeconds: 0 };
 
 // The tunnel: 17473 -> 17471, can be cut and restored.
+const viaUnix = process.env.SYNC_VIA === "unix";
 let tunnelOpen = true;
 const sockets = new Set();
 const tunnel = createServer((socket) => {
   if (!tunnelOpen) return socket.destroy();
-  const upstream = createConnection(17471, "127.0.0.1");
+  const upstream = viaUnix ? createConnection(join(osv.home, ".recorder/sync.sock")) : createConnection(17471, "127.0.0.1");
   for (const s of [socket, upstream]) {
     sockets.add(s);
     s.on("error", () => {});
@@ -27,12 +40,14 @@ const tunnel = createServer((socket) => {
   }
   socket.pipe(upstream).pipe(socket);
 });
-tunnel.listen(17473, "127.0.0.1");
+const tunnelSocket = join(tmpdir(), "lr-sync-" + process.pid + ".sock");
+if (!viaUnix) tunnel.listen(17473, "127.0.0.1");
 const cut = () => {
+  if (viaSsh) return writeFileSync(sshDown, "");
   tunnelOpen = false;
   for (const s of sockets) s.destroy();
 };
-const restore = () => (tunnelOpen = true);
+const restore = () => (viaSsh ? rmSync(sshDown, { force: true }) : (tunnelOpen = true));
 
 const sessions = (instance) => instance.get("/sessions");
 const plan = async (instance, name) => (await sessions(instance)).plans.find((p) => p.name === name);
@@ -69,7 +84,9 @@ try {
   step("Mời và tham gia");
   const invite = await osv.command("src/node-admin.js", "invite", "Mac mini", "--self", "osv");
   const token = invite.match(/node:join \S+ (\S+)/)[1];
-  await mac.command("src/node-admin.js", "join", "http://127.0.0.1:17473", token);
+  if (viaUnix) tunnel.listen(tunnelSocket);
+  await mac.command("src/node-admin.js", "join", viaSsh ? "ssh://osv" + join(osv.home, ".recorder/sync.sock")
+    : viaUnix ? "unix:" + tunnelSocket : "http://127.0.0.1:17473", token);
   await osv.start();
   await mac.start();
   const osvId = await nodeId(osv);
@@ -85,9 +102,11 @@ try {
     { message: "old session not archived on osv" });
   const oldie = (await sessions(osv)).sessions.find((s) => s.id.startsWith("oldie"));
   assert.equal(oldie.nodeName, "Mac mini");
+  // summary.json goes before the packed interactions, so "saved" can show first.
+  await until(async () => (await osv.get("/data?id=" + oldie.id)).available.includes("interactions.jsonl"),
+    { message: "interactions not on osv" });
   const data = await osv.get("/data?id=" + oldie.id);
   assert.ok(data.rows.some((r) => r.type === "chat"));
-  assert.ok(data.available.includes("interactions.jsonl"));
   // Sent packed; the file on the Mac stays as it was.
   const download = await fetch(osv.url + "/download?id=" + oldie.id + "&file=interactions.jsonl");
   assert.equal(await download.text(), rawText);
@@ -182,6 +201,24 @@ try {
   await osv.post(`/transfer?name=homeplan&to=${macId}`);
   await until(async () => (await plan(osv, "homeplan")).owner === macId, { message: "homeplan not back" });
 
+  step("Ưu tiên ghi hình và sửa cài đặt riêng của máy khác");
+  await osv.post(`/nodes?id=${osvId}&videoPriority=2`);
+  await osv.post(`/nodes?id=${macId}&videoPriority=1`);
+  await until(async () => (await sessions(osv)).nodes.find((n) => n.id === macId)?.videoPriority === 1, { message: "priority not in load" });
+  await osv.live(["v3"]);
+  const v3 = await osv.post(`/start?name=v3&when=now&quality=sd`);
+  assert.equal(v3.node, macId, "video did not go to the machine with priority 1");
+  await until(async () => (await sessions(mac)).active.some((id) => id.startsWith("v3")), { message: "v3 not on mac" });
+  await osv.live([]);
+  await until(async () => !(await sessions(mac)).active.length, { message: "v3 did not end" });
+  const wanted = { quality: "sd", adaptive: false, interval: "45", previewMinutes: 0, minutes: 42 };
+  const queued = await osv.post(`/node-command?node=${macId}`, { type: "setLocal", key: "defaults", value: wanted });
+  assert.ok(queued.queued);
+  await until(async () => (await mac.get("/sessions")).recordingSettings?.defaults?.minutes === 42, { message: "mac defaults not changed" });
+  await until(async () => (await sessions(osv)).nodes.find((n) => n.id === macId)?.local?.defaults?.minutes === 42,
+    { message: "mac settings not reported to osv" });
+  await assert.rejects(osv.post(`/node-command?node=${macId}`, { type: "start", config: { name: "x" } }), /không hợp lệ/);
+
   step("Máy phụ ngoại tuyến 5 phút (thu nhỏ) thì lịch sang máy chính, nối lại thì về");
   await osv.post(`/nodes?id=${osvId}&maxJobs=4`);
   cut();
@@ -220,6 +257,7 @@ try {
 } finally {
   tunnel.close();
   cut();
+  rmSync(sshDown, { force: true });
   await osv.cleanup();
   await mac.cleanup();
   await rm(root, { recursive: true, force: true });

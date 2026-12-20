@@ -44,19 +44,21 @@ Hệ thống có vài máy và một người dùng. Thiết kế ưu tiên ít 
 | D18 | Mỗi máy có hai sức chứa: `max_jobs` (số kênh chỉ dữ liệu ghi cùng lúc) và `max_video` (số kênh có hình). Đây là giới hạn cứng | Máy yếu không bị quá tải. Người dùng chỉnh trên web máy chính |
 | D19 | Lịch có máy nhà (`home`) và máy đang giữ (`owner`). Máy giữ đầy thì chuyển lịch cho máy khác. Máy giữ ngoại tuyến 5 phút thì máy chính chuyển lịch đi. Máy nhà trực tuyến lại thì lịch về nhà | Mac tắt hoặc ngủ không làm lỡ LIVE. Lịch không dồn hết về `osv` sau mỗi đêm |
 | D20 | Chấp nhận hai máy ghi trùng một LIVE trong lúc mất kết nối | Lọc trùng theo `message_id` đã xử lý được. Đơn giản hơn khóa phân tán |
+| D21 | Web chạy trên Mac, lấy dữ liệu từ `api.sock` của máy chính. Server chỉ chạy recorder và api. Tunnel do recorder và web tự giữ, chuyển tiếp Unix socket | Dữ liệu tập trung trên `osv`, không mở cổng, không trùng cổng. Xem `docs/multi-server-web.md` |
+| D22 | `nodes.video_priority`: kênh có hình vào máy có số nhỏ hơn trước | `fd` có ổ HDD, nên ghi video ở đó trước `osv` |
 
 ## Mô hình
 
 ```
                 ┌──────────── osv (máy chính) ─────────────────────┐
-                │ recorder + đồng bộ (máy chủ :7451 trên 127.0.0.1)│
-                │ web :7450 trên 127.0.0.1                         │
+                │ recorder + đồng bộ (sync.sock, :7451 127.0.0.1)  │
+                │ api (api.sock, từ D21 thay cho web)              │
                 │ state.sqlite   (bản chính, cấp rev)              │
                 │ events.sqlite  (mọi máy)                          │
                 │ archive/<node>/<phiên>/  (.jsonl.zst)            │
                 └───────────────▲──────────────────────────────────┘
-                                │ SSH tunnel do máy phụ mở
-                                │ ssh -N -L 7451:127.0.0.1:7451 osv
+                                │ SSH tunnel do recorder máy phụ tự giữ
+                                │ ssh -N -L t-sync.sock:<osv>/sync.sock osv
                 ┌───────────────┴──────── Máy phụ (Mac mini, sau này máy 1/8) ┐
                 │ recorder + đồng bộ (máy khách), web tùy chọn          │
                 │ state.sqlite   (bản sao + hàng chờ thay đổi)          │
@@ -68,8 +70,11 @@ Hệ thống có vài máy và một người dùng. Thiết kế ưu tiên ít 
 Vai trò ghi trong `.recorder/node.json`:
 
 ```json
-{ "id": "6f1c…", "name": "Mac mini", "role": "secondary", "primary": "http://127.0.0.1:7451", "token": "…" }
+{ "id": "6f1c…", "name": "fd", "role": "secondary", "primary": "tunnel:sync", "token": "…",
+  "tunnels": [{ "name": "sync", "host": "osv", "remote": "/home/…/.recorder/sync.sock", "for": ["recorder"] }] }
 ```
+
+Máy phụ cũ với `"primary": "http://127.0.0.1:7451"` và tunnel riêng vẫn chạy như trước.
 
 `role` nhận `standalone`, `primary` hoặc `secondary`. Không có tệp này thì máy chạy `standalone`, hoạt động như hiện tại nhưng dùng SQLite.
 
@@ -437,6 +442,7 @@ Mọi việc gọi TikTok gồm hai loại: kiểm tra LIVE (vài yêu cầu HTT
 |---|---|
 | Tạo lịch tự ghi (`auto`; `timer` đã bỏ ở migration 004) | Trong các máy nhận được việc, chọn máy có ít lịch nhất so với `max_jobs`. Gán cả `home` và `owner` cho máy đó. Người dùng có thể chọn máy cụ thể |
 | Ghi ngay | Chọn máy có tải thấp nhất. Người dùng có thể chọn máy cụ thể |
+| Kênh có hình | Xét `video_priority` trước (số nhỏ hơn trước), rồi mới tới tải |
 | Hòa | Ưu tiên máy có nhiều chỗ trống hơn, rồi tới máy chính |
 | Máy phụ mất kết nối | Tạo lịch và ghi ngay đều dùng chính máy đó. Ghi ngay không vượt `max_jobs` |
 
@@ -478,8 +484,8 @@ Web máy phụ hiện trạng thái đồng bộ: trực tuyến, số thao tác
 
 ## Vận hành
 
-- SSH tunnel do máy phụ giữ: launchd trên Mac, systemd trên máy Linux. Dùng `ServerAliveInterval 30`, `ExitOnForwardFailure yes` và tự khởi động lại.
-- Trên máy Linux, recorder và web chạy bằng systemd.
+- SSH tunnel do recorder của máy phụ tự giữ (`src/tunnel.js`, `pnpm node:join ssh://…`), tự chạy lại khi rớt. Không còn unit tunnel riêng.
+- Trên máy Linux, recorder và api chạy bằng systemd. Web chạy trên Mac (D21).
 - Thêm máy mới: `pnpm node:invite <tên>` trên máy chính, chép `node.json` sang máy mới, đặt `max_jobs` và `max_video` trên web máy chính.
 - Sao lưu: máy chính chạy `VACUUM INTO` cho `state.sqlite` mỗi ngày, giữ 7 bản trong `.recorder/backups/`. `events.sqlite` không cần sao lưu vì dựng lại được từ `archive/`.
 - `pnpm db:rebuild`: xóa và dựng lại `events.sqlite` từ JSONL (máy phụ) hoặc từ `archive/` (máy chính).

@@ -1,4 +1,6 @@
-# Recorder (and, on the primary, the sync server on 127.0.0.1:7451).
+# Recorder. On the primary it also serves sync (.recorder/sync.sock and 127.0.0.1:7451).
+# On a secondary joined with pnpm node:join ssh://… it keeps its own SSH tunnel
+# to the primary, so no separate tunnel unit is needed.
 # User unit: copy to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now liverecorder-recorder

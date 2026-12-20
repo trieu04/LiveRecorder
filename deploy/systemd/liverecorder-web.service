@@ -1,5 +1,6 @@
-# Web page on 127.0.0.1:7450. Open it through SSH:
-#   ssh -N -L 24750:127.0.0.1:7450 osv   then http://localhost:24750
+# Web page on 127.0.0.1:7450, for a machine that runs on its own.
+# With several machines the web runs on the Mac and the primary runs
+# liverecorder-api.service instead. See docs/multi-server-web.md.
 [Unit]
 Description=LiveRecorder web
 After=liverecorder-recorder.service

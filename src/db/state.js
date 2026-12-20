@@ -19,7 +19,7 @@ export const tables = {
   settings: { key: ["key"], entity: "option" },
 };
 const columns = {
-  nodes: ["id", "name", "role", "max_jobs", "max_video", "last_seen", "revoked_at", "rev"],
+  nodes: ["id", "name", "role", "max_jobs", "max_video", "label", "color", "video_priority", "media_token", "last_seen", "revoked_at", "rev"],
   channels: ["name", "saved", "saved_at", "pinned", "pinned_at", "note", "rev"],
   channel_tags: ["name", "tag", "label", "added_at", "deleted", "rev"],
   channel_settings: ["name", "quality", "adaptive", "interval", "preview_minutes", "node", "rev"],
@@ -33,6 +33,23 @@ const outboxKey = (table, row) => (table === "nodes" ? row.id : table === "setti
 export const maxTags = 12;
 export const maxTagLength = 32;
 export const namePattern = /^\w[\w.]{0,63}$/;
+// Machine badges: 2-4 letters or digits and one of six fixed colors.
+export const nodeColors = ["blue", "teal", "amber", "green", "purple", "coral"];
+export function nodeLabel(value) {
+  const label = String(value ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,4}$/.test(label)) throw Error("Nhãn máy gồm 2–4 chữ cái hoặc chữ số.");
+  return label;
+}
+// Label and color as shown: stored values, else defaults by position.
+export const nodeBadge = (row, index = 0) => ({
+  label: row?.label || defaultLabel(row?.name),
+  color: row?.color || nodeColors[index % nodeColors.length],
+});
+// Shown until a label is set: the first letters of the name.
+export function defaultLabel(name) {
+  const letters = String(name ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return (letters || "MAY").slice(0, 3).padEnd(2, "X");
+}
 
 export function getMeta(db, key) {
   return db.get("SELECT value FROM meta WHERE key = ?", key)?.value;
@@ -250,9 +267,21 @@ const handlers = {
       if (p.max_jobs !== undefined) next.max_jobs = int(p.max_jobs, 0, 100, "Số kênh dữ liệu tối đa phải từ 0 đến 100.");
       if (p.max_video !== undefined) next.max_video = int(p.max_video, 0, 100, "Số kênh hình tối đa phải từ 0 đến 100.");
       if (p.name !== undefined) next.name = String(p.name).trim().slice(0, 64) || current.name;
+      if (p.video_priority !== undefined) next.video_priority = int(p.video_priority, 0, 9, "Thứ tự ưu tiên video phải từ 0 đến 9.");
+      if (p.label !== undefined) next.label = p.label === null || p.label === "" ? null : nodeLabel(p.label);
+      if (p.color !== undefined) {
+        if (p.color !== null && p.color !== "" && !nodeColors.includes(p.color)) throw Error("Màu máy không hợp lệ.");
+        next.color = p.color || null;
+      }
+      // Only the machine itself sets its media token.
+      if (p.media_token !== undefined) {
+        if (ctx.from !== id) throw Error("Chỉ máy đó đặt được media_token của nó.");
+        if (typeof p.media_token !== "string" || !/^\S{20,200}$/.test(p.media_token)) throw Error("media_token không hợp lệ.");
+        next.media_token = p.media_token;
+      }
       next.rev = stamp(db, ctx, current.rev);
       upsert(db, "nodes", next);
-      const { token_hash, ...shared } = next;
+      const { token_hash, media_token, ...shared } = next;
       return { rows: rows("nodes", shared) };
     },
   },
@@ -342,8 +371,14 @@ export function setLocalSetting(db, key, value) {
     key, JSON.stringify(value));
 }
 
+// Primary: each machine's media token, for the web that reads its media.
+export function mediaTokens(db) {
+  return Object.fromEntries(db.all("SELECT id, media_token FROM nodes WHERE media_token IS NOT NULL AND revoked_at IS NULL")
+    .map((r) => [r.id, r.media_token]));
+}
+
 export function nodes(db) {
-  return db.all("SELECT id, name, role, max_jobs, max_video, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
+  return db.all("SELECT id, name, role, max_jobs, max_video, label, color, video_priority, last_seen, revoked_at FROM nodes ORDER BY role != 'primary', name");
 }
 
 // Outbox (secondary).
@@ -383,7 +418,8 @@ export function changesSince(db, since, limit = 2000) {
   const upTo = bound ?? latest;
   const changes = {};
   for (const table of names) {
-    const list = db.all(`SELECT ${columns[table].map((c) => `"${c}"`).join(", ")} FROM ${table}
+    // Media tokens stay on the primary; its api hands them to the web.
+    const list = db.all(`SELECT ${columns[table].filter((c) => c !== "media_token").map((c) => `"${c}"`).join(", ")} FROM ${table}
       WHERE rev > ? AND rev <= ? ORDER BY rev`, since, upTo);
     if (list.length) changes[table] = list;
   }

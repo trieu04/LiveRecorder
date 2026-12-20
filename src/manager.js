@@ -2,14 +2,16 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, createConnection } from "node:net";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
 import { readSavedChannels } from "./saved-channels.js";
-import { currentDisk, indexSessions, recordingRoot } from "./storage.js";
+import { configure, currentDisk, indexSessions, recordingRoot, storage } from "./storage.js";
+import { readRecordingSettings, saveRecordingSettings } from "./recording-settings.js";
+import { parseInterval, prepare } from "./media.js";
 import { Ingester, ingestSystem, openEvents } from "./db/events.js";
-import { bumpRev, isVideo, plans as allPlans, setRuntime } from "./db/state.js";
+import { bumpRev, isVideo, nodeBadge, plans as allPlans, setRuntime } from "./db/state.js";
 import { Hub, startSyncServer } from "./sync/server.js";
 import { SyncClient } from "./sync/client.js";
 import { timing } from "./sync/timing.js";
@@ -17,7 +19,10 @@ import { change, exportLegacy, stateDb } from "./shared-state.js";
 import { systemEvent, systemFile } from "./system-events.js";
 import { compressInteractions } from "./interactions.js";
 import { base, dataDir, dataPath, socketPath } from "./paths.js";
-import { localNode } from "./node.js";
+import { localNode, writeNode } from "./node.js";
+import { randomBytes } from "node:crypto";
+import { startMediaGateway } from "./media-gateway.js";
+import { startTunnels } from "./tunnel.js";
 
 // Saved channels are checked in rounds: on request, or every 15-20 minutes so
 // badges never get too old. An open or background page costs no requests.
@@ -69,8 +74,11 @@ async function runManager() {
   const interrupted = new Set();
   process.chdir(base);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const node = localNode();
+  let node = localNode();
+  // The token another machine's web needs to read this machine's media.
+  if (!node.mediaToken) node = writeNode({ ...node, mediaToken: randomBytes(32).toString("base64url") });
   const socket = socketPath();
+  const mediaSocket = node.mediaSocket || socketPath("media.sock");
   const db = stateDb();
   let ingester = null;
   try {
@@ -86,6 +94,8 @@ async function runManager() {
   let nextBackup = Date.now() + timing.firstBackup;
   let hub = null;
   let client = null;
+  let tunnels = new Map();
+  const tunnelStatus = () => [...tunnels.values()].map((t) => t.status());
   // Consecutive failed LIVE checks, reported so the primary can spare this IP.
   let checkErrors = 0;
   let checkErrorAt = 0;
@@ -101,6 +111,7 @@ async function runManager() {
     return running(video) >= (video ? maxVideo() : maxJobs());
   };
   const finite = (n) => (Number.isFinite(n) ? n : null);
+  const preparing = new Set();
   const checks = new LiveChecks(readChecks());
   // LIVE state is separate from recording: one answer per channel, shared by
   // auto plans and saved channels, so a channel never costs two requests.
@@ -194,7 +205,7 @@ async function runManager() {
         stdio: ["ignore", "inherit", "inherit", "ipc"],
       },
     );
-    const job = { ...config, child, stopping: false, id, dir, disk };
+    const job = { ...config, child, stopping: false, id, dir, disk, started: Date.now() };
     // Folders of this job: one more each time adaptive quality rotates.
     const parts = [dir];
     jobs.set(key, job);
@@ -320,6 +331,7 @@ async function runManager() {
     if (now >= nextReload) {
       nextReload = now + reloadEvery;
       reload();
+      publishMediaToken();
     }
     const next = !pendingChecks && checks.take(plans, jobs, now);
     if (next) {
@@ -332,6 +344,17 @@ async function runManager() {
       } catch {
         /* Recording and stop controls must remain available. */
       }
+    }
+  }
+  // The primary hands this machine's media token to the web through its api.
+  // A secondary's own row arrives with the first pull, so this retries.
+  function publishMediaToken() {
+    const row = ownRow();
+    if (!row || row.media_token === node.mediaToken) return;
+    try {
+      change("node", node.id, "set", { media_token: node.mediaToken });
+    } catch (error) {
+      console.warn("Không lưu được media_token:", error.message);
     }
   }
   // Primary: one copy of the shared data per day, the last 7 kept.
@@ -354,6 +377,11 @@ async function runManager() {
       client?.stop();
       syncServer?.close();
       syncServer?.closeAllConnections?.();
+      syncServer?.unix?.close();
+      syncServer?.unix?.closeAllConnections?.();
+      media?.close();
+      media?.closeAllConnections?.();
+      for (const tunnel of tunnels.values()) tunnel.stop();
       console.log("Đang dừng bộ ghi và lưu các phiên…");
       for (const job of jobs.values()) stop(job);
     }
@@ -424,7 +452,25 @@ async function runManager() {
       lives: Object.fromEntries(lives),
       checkErrors,
       checkErrorAt,
+      local: localSettings(),
+      tunnels: tunnelStatus(),
+      // For the web on the Mac: where to forward to read this machine's media.
+      mediaSocket: resolve(mediaSocket),
     };
+  }
+  // This machine's own settings, shown and edited on the web of another one.
+  function localSettings() {
+    try {
+      const { disk, options } = storage();
+      return {
+        defaults: readRecordingSettings().defaults,
+        checks: checks.settings,
+        storage: { disk, options: options.map(({ name, folder, free, online }) => ({ name, folder, free: free ?? null, online })) },
+        preparing: [...preparing],
+      };
+    } catch {
+      return null;
+    }
   }
   // Newest answer per channel from every machine.
   function mergedLives() {
@@ -438,12 +484,51 @@ async function runManager() {
     if (client) {
       const list = client.view?.nodes ?? [];
       // This machine's own numbers are always current, even offline.
+      const seen = list.find((n) => n.id === node.id);
       const own = { id: node.id, name: node.name, role: "secondary", maxJobs: ownRow()?.max_jobs ?? null,
+        label: seen?.label ?? nodeBadge(ownRow() ?? node, list.length).label,
+        color: seen?.color ?? nodeBadge(ownRow() ?? node, list.length).color,
         maxVideo: ownRow()?.max_video ?? null, online: true, jobs: running(false), videoJobs: running(true),
-        recording: [...jobs.keys()], plans: plans.size };
+        recording: [...jobs.keys()], plans: plans.size, local: localSettings(), videoPriority: ownRow()?.video_priority ?? 1 };
       return [...list.filter((n) => n.id !== node.id), own];
     }
     return [];
+  }
+  // HLS for a finished video, asked from the web of another machine.
+  function prepareSession(id, interval = 30) {
+    if (typeof id !== "string" || !/^\w[\w.]*-\d{4}-\d\d-\d\dT[\d.-]+Z-\w{6}$/.test(id)) return { error: "Phiên không hợp lệ" };
+    const dir = indexSessions().get(id)?.dir;
+    if (!dir || !existsSync(join(dir, "video.mkv"))) return { error: "Không có video của phiên này trên máy" };
+    if ([...jobs.values()].some((j) => j.id === id) || preparing.has(id)) return { error: "Phiên đang ghi hoặc đang xử lý" };
+    let seconds;
+    try {
+      seconds = parseInterval(String(interval));
+    } catch (error) {
+      return { error: error.message };
+    }
+    preparing.add(id);
+    prepare(dir, seconds)
+      .catch((error) => systemEvent("prepareError", { folder: id, error: error.message }))
+      .finally(() => preparing.delete(id));
+    return {};
+  }
+  function setLocal(key, value) {
+    try {
+      return applyLocal(key, value);
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+  function applyLocal(key, value) {
+    if (key === "defaults") return saveRecordingSettings({ defaults: value }).defaults;
+    if (key === "checks") return (checks.settings = saveChecks(value));
+    if (key === "storage") {
+      const disk = String(value?.disk ?? "");
+      if (!storage().options.some((o) => o.name === disk && o.online)) return { error: "Không thể dùng ổ này" };
+      configure(disk, value?.folder ?? null);
+      return {};
+    }
+    return { error: "Cài đặt không hợp lệ" };
   }
   // Commands sent by the primary (or by itself when it picked this machine).
   function runCommand(command) {
@@ -462,6 +547,8 @@ async function runManager() {
       localRound((command.names ?? []).filter((name) => typeof name === "string" && /^\w[\w.]{0,63}$/.test(name)));
       return {};
     }
+    if (command.type === "prepare") return prepareSession(command.id, command.interval);
+    if (command.type === "setLocal") return setLocal(command.key, command.value);
     if (command.type === "recordPlan") {
       reload();
       const key = command.name;
@@ -489,8 +576,10 @@ async function runManager() {
           nextAt: nextRound,
         },
         online: !stopping,
-        node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()) },
+        node: { id: node.id, name: node.name, role: node.role, maxJobs: finite(maxJobs()), maxVideo: finite(maxVideo()),
+          ...(load.get(node.id) ? { label: load.get(node.id).label, color: load.get(node.id).color } : nodeBadge(ownRow() ?? node)) },
         sync: hub ? { role: "primary", online: true } : client?.info() ?? null,
+        tunnels: tunnelStatus(),
         nodes: [...load.values()],
         // Recordings running on other machines, for the channel list.
         remoteJobs: [...load.values()].filter((n) => n.id !== node.id)
@@ -520,6 +609,19 @@ async function runManager() {
         : undefined;
       checkSaved(names);
       return {};
+    }
+    // A command for one machine from the web: prepare, setLocal, checkSaved.
+    if (command === "remote") {
+      const { node: to, command: cmd } = data ?? {};
+      if (!["prepare", "setLocal", "checkSaved"].includes(cmd?.type)) return { error: "Lệnh không hợp lệ" };
+      if (to === node.id) return runCommand(cmd) ?? {};
+      if (hub) {
+        if (!hub.members().some((n) => n.id === to)) return { error: "Không tìm thấy máy" };
+        if (!hub.online(to)) return { error: "Máy đó đang ngoại tuyến" };
+        return { ...hub.send(to, cmd), queued: true };
+      }
+      if (!client?.online) return { error: "Mất kết nối máy chính" };
+      return { ...(await client.request("/sync/command", { method: "POST", body: { node: to, command: cmd } })), queued: true };
     }
     if (command === "checks") {
       checks.settings = saveChecks(data);
@@ -643,6 +745,18 @@ async function runManager() {
   }
   server.listen(socket);
   await once(server, "listening");
+  // SSH tunnels this recorder holds itself (fd and the Mac to osv), from node.json.
+  tunnels = startTunnels(node.tunnels, {
+    purpose: "recorder",
+    localSocket: (name) => socketPath("t-" + name + ".sock"),
+    log: (s) => {
+      if (s.state === "up") console.log(`Tunnel ${s.name} tới ${s.host}: đã mở (${s.mode})`);
+      if (s.state === "down" && s.attempts === 1) console.error(`Tunnel ${s.name} tới ${s.host}: ${s.error}`);
+      if (s.state === "invalid") console.error(`Tunnel ${s.name}: ${s.error}`);
+      if (s.state === "up" || (s.state === "down" && s.attempts === 1))
+        systemEvent("tunnel", { name: s.name, host: s.host, state: s.state, mode: s.mode, error: s.error ?? undefined });
+    },
+  });
   let syncServer = null;
   if (node.role === "primary") {
     // The primary takes recordings too, so it has a row like every machine.
@@ -653,14 +767,40 @@ async function runManager() {
       db, self: node,
       local: { status, reload, command: runCommand, checkSaved: (names) => checkSaved(names) },
     });
-    const port = Number(process.env.LIVE_RECORDER_SYNC_PORT) || node.syncPort || 7451;
-    syncServer = startSyncServer({ db, hub, ingester, port });
+    // The old TCP port stays open next to the socket until every secondary
+    // uses a socket tunnel; syncPort 0 in node.json closes it.
+    const port = Number(process.env.LIVE_RECORDER_SYNC_PORT) || (node.syncPort === 0 ? 0 : node.syncPort || 7451);
+    syncServer = startSyncServer({ db, hub, ingester, port, socket: node.syncSocket || socketPath("sync.sock") });
     syncServer.on("error", (error) => console.error("Không mở được cổng đồng bộ " + port + ":", error.message));
     syncServer.on("listening", () => console.log("Máy chính: cổng đồng bộ 127.0.0.1:" + port));
   } else if (node.role === "secondary") {
-    client = new SyncClient({ db, events: ingester?.db, node, status, onChanges: reload, onCommand: runCommand }).start();
+    // primary "tunnel:sync": the address of the tunnel this process holds.
+    const viaTunnel = /^tunnel:/.test(node.primary ?? "") ? node.primary.slice(7) : null;
+    const target = {
+      ...node,
+      get primary() {
+        if (!viaTunnel) return node.primary;
+        const url = tunnels.get(viaTunnel)?.url;
+        if (!url) throw Error(tunnels.get(viaTunnel)?.error ?? "Tunnel tới máy chính chưa mở");
+        return url;
+      },
+    };
+    client = new SyncClient({ db, events: ingester?.db, node: target, status, onChanges: reload, onCommand: runCommand }).start();
+  }
+  let media = null;
+  try {
+    media = await startMediaGateway({
+      socket: mediaSocket, token: () => node.mediaToken, node: { id: node.id, name: node.name },
+      jobs: () => [...jobs.values()].map((j) => ({ id: j.id, name: j.name.toLowerCase(), quality: j.quality, started: j.started, dir: j.dir })),
+      root: () => recordingRoot(currentDisk()),
+    });
+    console.log("Cổng media chỉ đọc: " + mediaSocket);
+  } catch (error) {
+    // Recording never depends on the media socket.
+    console.warn("Không mở được cổng media:", error.message);
   }
   reload();
+  publishMediaToken();
   exportLegacy(db);
   // Catch up on sessions written while the recorder was off. The first run
   // reads every old session; batches yield so controls stay responsive.

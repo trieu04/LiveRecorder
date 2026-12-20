@@ -64,8 +64,10 @@
       <code>pnpm run recorder</code>.
     </div>
     <div id="warning" role="alert"></div>
+    <div id="machineBar" role="status" aria-label="Máy ghi" hidden></div>
     <div id="settingsPage" hidden>
       <h1>Cài đặt</h1>
+      <p id="settingsTarget" hidden></p>
       <article>
         <h2><i data-lucide="radio"></i>Kiểm tra LIVE</h2>
         <p>Áp dụng cho mọi kênh tự ghi. Kênh vừa bật tự ghi được kiểm tra ngay.</p>
@@ -124,6 +126,9 @@
         <h2><i data-lucide="server"></i>Máy ghi</h2>
         <p id="syncState" role="status"></p>
         <div id="nodeList"></div>
+        <h3>Cài đặt riêng của từng máy</h3>
+        <p>Chế độ ghi mặc định và ổ lưu của mỗi máy. Lưu ở đây thì máy đó áp dụng cho phiên mới.</p>
+        <div id="nodeSettings"></div>
         <h3>Nhật ký vận hành gần đây</h3>
         <ul id="systemLog"></ul>
       </article>
@@ -171,6 +176,10 @@
           <option value="name">Tên A–Z</option>
         </select>
       </div>
+      <article id="liveNowArticle" hidden>
+        <h2><i data-lucide="radio"></i>Đang LIVE <em id="liveNowCount"></em></h2>
+        <div id="liveNowList"></div>
+      </article>
       <div id="tagFilter" role="group" aria-label="Lọc theo nhãn" hidden></div>
       <div id="favoriteGrid"></div>
       <div id="noChannels" hidden>
@@ -660,6 +669,18 @@
       </button>
     </section>
     <div id="viewerBody" aria-live="polite"></div>
+  </dialog>
+  <dialog id="follow" aria-labelledby="followTitle">
+    <section>
+      <h2 id="followTitle"><i data-lucide="radio"></i><span></span></h2>
+      <button id="closeFollow" aria-label="Đóng theo dõi LIVE" aria-keyshortcuts="Escape">
+        <kbd aria-hidden="true">Esc</kbd>
+        <i data-lucide="x"></i>
+      </button>
+    </section>
+    <p id="followSource" role="status"></p>
+    <p id="followStats"></p>
+    <ol id="followList" aria-live="polite"></ol>
   </dialog>
   <dialog id="music" aria-labelledby="musicTitle">
     <section>

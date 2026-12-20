@@ -336,6 +336,51 @@ const handler = async (req, res) => {
       });
       return res.end(photo);
     }
+    // Recordings running now, for the "Đang LIVE" table: this machine's with
+    // their ids, other machines' by channel name.
+    if (path === "/live-now" && req.method === "GET") {
+      const now = await requestManager("list");
+      const self = now.node ?? {};
+      return send({
+        jobs: [
+          ...(now.jobs ?? []).map((j) => ({ id: j.id, name: j.name.toLowerCase(), quality: j.quality, started: j.started ?? null,
+            node: self.id, nodeName: self.name, direct: true })),
+          ...(now.remoteJobs ?? []).map((j) => ({ name: j.name, node: j.node, nodeName: j.nodeName, direct: false })),
+        ],
+      });
+    }
+    // Following a LIVE recorded here (or copied here, on the primary): new
+    // lines of its journal every two seconds, as server-sent events.
+    if (path === "/follow" && req.method === "GET") {
+      const id = url.searchParams.get("id") ?? "";
+      const session = /^[\w.-]+$/.test(id) && ![".", ".."].includes(id) ? sessionIndex().get(id) : null;
+      if (!session) return send({}, 404);
+      const file = join(session.dir, "events.jsonl");
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      res.write(`event: source\ndata: ${JSON.stringify({ name: localNode().name, direct: true })}\n\n`);
+      let offset = null;
+      let closed = false;
+      req.on("close", () => (closed = true));
+      while (!closed) {
+        const size = (await stat(file).catch(() => null))?.size ?? 0;
+        const from = offset ?? Math.max(0, size - 64 * 1024);
+        if (size > from) {
+          const handle = await open(file, "r");
+          const buffer = Buffer.alloc(Math.min(size - from, 512 * 1024));
+          await handle.read(buffer, 0, buffer.length, from).finally(() => handle.close());
+          const text = buffer.toString("utf8");
+          const cut = text.lastIndexOf("\n") + 1;
+          const lines = text.slice(0, cut).split("\n").filter(Boolean);
+          // The first read starts in the middle of a line.
+          if (offset === null && from > 0) lines.shift();
+          offset = from + Buffer.byteLength(text.slice(0, cut));
+          if (lines.length) res.write(`event: lines\ndata: ${JSON.stringify(lines)}\n\n`);
+        } else offset ??= from;
+        res.write(": ping\n\n");
+        await new Promise((r) => setTimeout(r, Number(process.env.LIVE_RECORDER_FOLLOW_MS) || 2000));
+      }
+      return res.end();
+    }
     // The tail of a session's journal from a byte offset, for following a
     // LIVE when the recording machine itself cannot be reached.
     if (path === "/journal" && req.method === "GET") {

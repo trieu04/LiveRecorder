@@ -47,9 +47,9 @@ Không máy nào mở cổng TCP ra ngoài. Mọi tunnel chuyển tiếp Unix so
 
 ## Theo dõi LIVE
 
-- Trang Kênh có bảng "Đang LIVE": mọi phiên đang ghi trên mọi máy, lấy từ `/v1/status` của từng `media.sock`.
-- Nút "Theo dõi" mở khung bình luận, quà và số người xem. Web trên Mac đọc phần mới của `events.jsonl` từ máy đang ghi mỗi 2 giây (HTTP Range) và đẩy xuống trình duyệt bằng server-sent events.
-- Không tới được máy đang ghi thì đọc bản sao trên `osv` (`GET /journal`), trễ tối đa khoảng 30 giây. Khung theo dõi ghi rõ đang đọc từ đâu.
+- `GET /live-now`: mọi phiên đang ghi trên mọi máy, lấy từ `/v1/status` của từng `media.sock`. Giao diện không còn bảng "Đang LIVE" riêng; thẻ kênh đã cho biết kênh nào đang ghi và trên máy nào.
+- `GET /follow?id=`: bình luận, quà và số người xem của phiên đang ghi, bằng server-sent events. Web trên Mac đọc phần mới của `events.jsonl` từ máy đang ghi mỗi 2 giây (HTTP Range).
+- Không tới được máy đang ghi thì đọc bản sao trên `osv` (`GET /journal`), trễ tối đa khoảng 30 giây. Sự kiện `source` cho biết đang đọc từ đâu.
 
 ## Cài đặt từng máy
 

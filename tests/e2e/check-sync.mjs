@@ -158,6 +158,9 @@ try {
   assert.equal((await sessions(osv)).nodes.find((n) => n.id === macId).jobs, 1);
   await osv.post(`/stop?node=${macId}&name=n1`);
   await until(async () => !(await sessions(mac)).active.length, { message: "n1 not stopped" });
+  // Only the recording stopped: n1 is still LIVE on both machines.
+  assert.equal((await sessions(mac)).liveStatus?.n1?.live, true);
+  await until(async () => (await sessions(osv)).liveStatus?.n1?.live === true, { message: "n1 not LIVE on osv after stop" });
 
   step("Máy giữ đầy chỗ thì chuyển lịch");
   await osv.live(["busy", "p1"]);

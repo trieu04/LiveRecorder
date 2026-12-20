@@ -131,6 +131,8 @@ try {
       totalLikeCount: info.like_count,
     };
     log("connected", room);
+    // The manager keeps the room as LIVE while recording and after a stop.
+    process.send?.({ connected: true });
     timer = setInterval(() => log("sample"), 5000);
     if (previewMinutes) watchPreviews({
       dir, info, minutes: previewMinutes, started, signal: images.signal,

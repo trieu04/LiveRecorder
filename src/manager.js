@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, createConnection } from "node:net";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { LiveChecks, readChecks, saveChecks } from "./live-checks.js";
@@ -78,6 +78,7 @@ async function runManager() {
   // The token another machine's web needs to read this machine's media.
   if (!node.mediaToken) node = writeNode({ ...node, mediaToken: randomBytes(32).toString("base64url") });
   const socket = socketPath();
+  const mediaSocket = node.mediaSocket || socketPath("media.sock");
   const db = stateDb();
   let ingester = null;
   try {
@@ -453,6 +454,8 @@ async function runManager() {
       checkErrorAt,
       local: localSettings(),
       tunnels: tunnelStatus(),
+      // For the web on the Mac: where to forward to read this machine's media.
+      mediaSocket: resolve(mediaSocket),
     };
   }
   // This machine's own settings, shown and edited on the web of another one.
@@ -786,7 +789,6 @@ async function runManager() {
   }
   let media = null;
   try {
-    const mediaSocket = node.mediaSocket || socketPath("media.sock");
     media = await startMediaGateway({
       socket: mediaSocket, token: () => node.mediaToken, node: { id: node.id, name: node.name },
       jobs: () => [...jobs.values()].map((j) => ({ id: j.id, name: j.name.toLowerCase(), quality: j.quality, started: j.started, dir: j.dir })),

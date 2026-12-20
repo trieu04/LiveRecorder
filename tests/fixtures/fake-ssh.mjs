@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Stands in for ssh in tests: forwards -L like ssh would, on this machine.
-// FAKE_SSH_DOWN=<file>: while the file exists, fail like an unreachable host.
+// FAKE_SSH_DOWN=<file>: while the file (or <file>.<host>) exists, fail like an
+// unreachable host.
 // FAKE_SSH_NO_STREAM=1: refuse socket forwarding like AllowStreamLocalForwarding no.
 import { existsSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
@@ -9,7 +10,9 @@ const args = process.argv.slice(2);
 const forward = args[args.indexOf("-L") + 1];
 const host = args.at(-1);
 if (process.env.FAKE_SSH_LOG) console.error("fake-ssh " + host + " " + forward);
-if (process.env.FAKE_SSH_DOWN && existsSync(process.env.FAKE_SSH_DOWN)) {
+const down = () => !!process.env.FAKE_SSH_DOWN &&
+  (existsSync(process.env.FAKE_SSH_DOWN) || existsSync(process.env.FAKE_SSH_DOWN + "." + host));
+if (down()) {
   console.error(`ssh: connect to host ${host} port 22: Connection refused`);
   process.exit(255);
 }
@@ -46,4 +49,4 @@ const quit = () => {
 };
 process.on("SIGTERM", quit);
 process.on("SIGINT", quit);
-if (process.env.FAKE_SSH_DOWN) setInterval(() => existsSync(process.env.FAKE_SSH_DOWN) && quit(), 100);
+if (process.env.FAKE_SSH_DOWN) setInterval(() => down() && quit(), 100);

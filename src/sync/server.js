@@ -80,6 +80,7 @@ export class Hub {
         local: report?.local ?? null,
         version: report?.version ?? null,
         tunnels: online ? report?.tunnels ?? [] : [],
+        mediaSocket: report?.mediaSocket ?? null,
         jobs: online ? (report?.jobs ?? []).filter((j) => !isVideo(j.quality)).length : 0,
         videoJobs: online ? (report?.jobs ?? []).filter((j) => isVideo(j.quality)).length : 0,
         recording: online ? (report?.jobs ?? []).map((j) => j.name) : [],
@@ -324,6 +325,7 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", s
           version: body.version,
           local: body.local && typeof body.local === "object" ? body.local : null,
           tunnels: Array.isArray(body.tunnels) ? body.tunnels.slice(0, 8) : [],
+          mediaSocket: typeof body.mediaSocket === "string" && /^\/[^\s:]+\.sock$/.test(body.mediaSocket) ? body.mediaSocket : null,
         });
         db.run("UPDATE nodes SET last_seen = ? WHERE id = ?", Date.now(), peer.id);
         return send(200, { lives: hub.lives(), nodes: hub.load(), now: Date.now() });

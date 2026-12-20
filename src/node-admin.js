@@ -94,6 +94,33 @@ Sửa số kênh dữ liệu và số kênh có hình tối đa trên web máy c
   });
   console.log(`Máy "${joined.name}" (${joined.id}) đã là máy phụ của ${url}.
 Chạy lại bộ ghi (pnpm run recorder) để bắt đầu đồng bộ. Các phiên đã ghi sẽ được gửi lên máy chính.`);
+} else if (command === "web") {
+  // pnpm node:web ssh://osv/home/u/.recorder/api.sock [--host fd=fd.lan] [--tcp-port 7452] | off
+  const hosts = {};
+  for (let value; (value = option("host")); ) {
+    const [name, host] = value.split("=");
+    if (!name || !/^[\w.@-]+$/.test(host ?? "") || host.startsWith("-")) fail("--host phải có dạng <tên máy>=<máy SSH>");
+    hosts[name] = host;
+  }
+  const tcpPort = option("tcp-port");
+  const [target] = args;
+  const node = localNode();
+  if (target === "off") {
+    const { web, ...rest } = node;
+    writeNode(rest);
+    console.log("Web trên máy này dùng lại dữ liệu của chính nó. Chạy lại pnpm run web.");
+  } else {
+    const { parseApi } = await import("./web-config.js");
+    try {
+      parseApi(target);
+    } catch (error) {
+      fail(error.message + "\nCách dùng: pnpm node:web ssh://osv/home/u/.recorder/api.sock [--host fd=fd.lan] [--tcp-port 7452] | off");
+    }
+    writeNode({ ...node, web: { ...(node.web ?? {}), api: target, ...(Object.keys(hosts).length ? { hosts } : {}),
+      ...(tcpPort ? { apiPort: Number(tcpPort) } : {}) } });
+    console.log(`Web trên máy này lấy dữ liệu từ ${target}. Chạy lại pnpm run web.
+Ảnh, video và nhật ký LIVE của từng máy đi qua SSH tới máy đó (mặc định dùng tên máy làm tên SSH, đổi bằng --host).`);
+  }
 } else if (command === "list") {
   const db = stateDb();
   const self = localNode();

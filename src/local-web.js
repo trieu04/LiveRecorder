@@ -27,7 +27,7 @@ import { parsePreviewMinutes, previewFrames } from "./previews.js";
 import { parseQuality, parseInterval, prepare } from "./media.js";
 import { findMusic, musicData, parseStart } from "./music.js";
 import { statsAverage } from "./analysis.js";
-import { RAW, interactionsFile, readInteractions, readPlainOrPacked } from "./interactions.js";
+import { RAW, interactionsFile, readHead, readInteractions, readPlainOrPacked } from "./interactions.js";
 import { channelStats, marketStats } from "./channel-stats.js";
 const scanning = new Set();
 const preparing = new Set();
@@ -90,14 +90,28 @@ async function readText(file) {
 async function describeArchive(id, { dir, node: owner }) {
   events ??= openEvents();
   const rec = events.get("SELECT * FROM recordings WHERE node_id = ? AND folder = ?", owner, id);
+  // Described again only when the copy changed: new journal lines, the end,
+  // new pictures or summary. The page asks every few seconds.
+  const key = [
+    dir,
+    rec?.id,
+    rec?.ingested_lines,
+    rec?.closed,
+    rec?.summary?.length,
+    (await stat(dir).catch(() => null))?.mtimeMs,
+    (await stat(join(dir, "media")).catch(() => null))?.mtimeMs,
+    (await stat(join(dir, "summary.json")).catch(() => null))?.mtimeMs,
+  ].join("/");
+  const cached = cache.get(id);
+  if (cached?.key === key && Date.now() < cached.expires) return cached.item;
   const summary = rec?.summary ? JSON.parse(rec.summary)
     : await readFile(join(dir, "summary.json"), "utf8").then(JSON.parse).catch(() => null);
   const entries = await readdir(join(dir, "media")).catch(() => []);
-  const head = (await readText(join(dir, "events.jsonl")).catch(() => "")).slice(0, 65536);
+  const head = await readHead(join(dir, "events.jsonl")).catch(() => "");
   const connected = head.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } })
     .find((r) => r?.type === "connected");
   const last = rec ? events.get("SELECT viewers, hearts FROM samples WHERE recording_id = ? ORDER BY line DESC LIMIT 1", rec.id) : null;
-  return {
+  const item = {
     quality: rec?.quality ?? "none",
     playMs: 0,
     roomId: rec?.room_id ?? null,
@@ -118,6 +132,9 @@ async function describeArchive(id, { dir, node: owner }) {
     // Still being recorded elsewhere until the other machine sends the end.
     status: !rec?.closed ? "remote" : summary ? "saved" : "partial",
   };
+  item.totalSize = await recordingBytes(dir);
+  cache.set(id, { key, item, expires: Date.now() + 60000 });
+  return item;
 }
 
 // Earlier journals stored avatar URLs only in the detailed interaction archive.
@@ -279,6 +296,58 @@ async function describe(id, entry, jobs, interrupted) {
   if (!job && !preparing.has(id)) cache.set(id, { key, item, expires: Date.now() + 60000 });
   return item;
 }
+// Every session described for /sessions and /live.m3u8. Pages ask every
+// 4 seconds, from several browsers: requests that arrive while a pass runs get
+// that pass's answer instead of starting another one beside it. A few
+// sessions at a time keep the files open and the memory in use small.
+let describing = null;
+function describeAll(index, ids, jobs, interrupted) {
+  describing ??= (async () => {
+    const sessions = new Array(ids.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(16, ids.length) }, async () => {
+      while (next < ids.length) {
+        const i = next++;
+        const entry = index.get(ids[i]);
+        const item = await describe(ids[i], entry, jobs, interrupted);
+        item.totalSize ??= await recordingBytes(entry.dir);
+        sessions[i] = item;
+      }
+    }));
+    // Deleted or moved sessions leave the cache.
+    for (const id of cache.keys()) if (!index.has(id)) cache.delete(id);
+    return sessions;
+  })().finally(() => (describing = null));
+  return describing;
+}
+
+// A session's journal as the JSON of an array of rows. A LIVE that is
+// open on a page is asked again every few seconds: one read per session at a
+// time, shared by the requests that arrive meanwhile.
+const reading = new Map();
+function journalRows(id, dir, available) {
+  let run = reading.get(id);
+  if (!run) {
+    run = (async () => {
+      if (!available.includes("events.jsonl")) return Buffer.from("[]");
+      const raw = await readText(join(dir, "events.jsonl"));
+      const lines = raw.split("\n").slice(0, -1);
+      // Each line is checked, as before, but not kept as an object.
+      let avatars = false;
+      for (const line of lines) if (JSON.parse(line)?.profile?.avatarUrl) avatars = true;
+      // Earlier journals kept avatars only in interactions.jsonl.
+      if (!avatars && available.includes(RAW)) {
+        const rows = lines.map((line) => JSON.parse(line));
+        await restoreAvatars(dir, rows).catch(() => {});
+        return Buffer.from(JSON.stringify(rows));
+      }
+      return Buffer.from("[" + lines.join(",") + "]");
+    })().finally(() => reading.delete(id));
+    reading.set(id, run);
+  }
+  return run;
+}
+
 const files = [
   "audio.m4a",
   "video.mkv",
@@ -292,14 +361,17 @@ const files = [
   "summary.json",
 ];
 const handler = async (req, res) => {
-  const send = (obj, status = 200) => {
-    const body = JSON.stringify(obj);
+  // parts: an answer already written as JSON, in pieces that may be shared
+  // with other requests (the journal of /data), sent without joining them.
+  const send = (obj, status = 200, parts = [Buffer.from(JSON.stringify(obj))]) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Cache-Control", "no-store");
     // The web on the Mac keeps the last answer and asks again with
     // If-None-Match: an unchanged answer costs a 304 over the tunnel.
     if (status === 200 && req.method === "GET") {
-      const etag = '"' + createHash("sha1").update(body).digest("base64url") + '"';
+      const hash = createHash("sha1");
+      for (const part of parts) hash.update(part);
+      const etag = '"' + hash.digest("base64url") + '"';
       res.setHeader("ETag", etag);
       if (req.headers["if-none-match"] === etag) {
         res.statusCode = 304;
@@ -307,7 +379,9 @@ const handler = async (req, res) => {
       }
     }
     res.statusCode = status;
-    res.end(body);
+    res.setHeader("Content-Length", parts.reduce((n, part) => n + part.length, 0));
+    for (const part of parts.slice(0, -1)) res.write(part);
+    res.end(parts.at(-1));
   };
   // Over a Unix socket (the api on osv, reached through ssh -L) only programs
   // of this user connect: no browser, so no Origin. Over TCP accept any port
@@ -810,14 +884,7 @@ const handler = async (req, res) => {
         b.slice(b.indexOf("-")).localeCompare(a.slice(a.indexOf("-"))),
       );
       if (path === "/sessions" || path === "/live.m3u8") {
-        const sessions = await Promise.all(
-          ids.map(async (id) => {
-            const entry = index.get(id);
-            const item = await describe(id, entry, jobs, interrupted);
-            if (path === "/sessions") item.totalSize ??= await recordingBytes(entry.dir);
-            return item;
-          }),
-        );
+        const sessions = await describeAll(index, ids, jobs, interrupted);
         const grouped = lives(sessions, jobs);
         if (path === "/sessions") attachTotals(grouped, index);
         if (path === "/live.m3u8") {
@@ -883,22 +950,13 @@ const handler = async (req, res) => {
           .on("error", () => res.destroy())
           .pipe(res);
       }
-      const raw = available.includes("events.jsonl") ? await readText(join(dir, "events.jsonl")) : "";
-      const rows = raw
-        .split("\n")
-        .slice(0, -1)
-        .map((line) => JSON.parse(line));
-      if (
-        available.includes("interactions.jsonl") &&
-        !rows.some((r) => r.profile?.avatarUrl)
-      )
-        await restoreAvatars(dir, rows).catch(() => {});
+      const rows = await journalRows(id, dir, available);
       const mediaDir = join(dir, "media");
       const entries = await readdir(mediaDir).catch(() => []);
       const interval = Number(
         await readFile(join(mediaDir, "interval"), "utf8").catch(() => 0),
       );
-      return send({
+      const answer = {
         media: {
           interval,
           music:
@@ -911,8 +969,10 @@ const handler = async (req, res) => {
           failed: failed.has(id),
         },
         available,
-        rows,
-      });
+      };
+      // The rows go in as the journal's own lines: no copy of every row as an
+      // object, and no second copy as JSON text.
+      return send(null, 200, [Buffer.from(JSON.stringify(answer).slice(0, -1) + ',"rows":'), rows, Buffer.from("}")]);
     }
     // Machines and the tokens of their media sockets, for the web on the Mac.
     // Only over the api socket: the tokens never reach a browser.

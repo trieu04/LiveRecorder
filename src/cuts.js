@@ -31,10 +31,16 @@ export async function playlist(dir, id) {
   const raw = await readFile(join(dir, "media", "play.m3u8"), "utf8").catch(
     () => "",
   );
+  return parsePlaylist(raw, id);
+}
+
+// The segments of a play.m3u8, read here or fetched from another machine,
+// with their addresses on this web.
+export function parsePlaylist(raw, id) {
   let ms = 0,
     target = 1;
   const lines = [];
-  for (const [, seconds, file] of raw.matchAll(
+  for (const [, seconds, file] of String(raw ?? "").matchAll(
     /^#EXTINF:([\d.]+),[^\n]*\n(play\d+\.ts)\r?$/gm,
   )) {
     ms += Math.round(Number(seconds) * 1000);

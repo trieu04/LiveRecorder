@@ -7,6 +7,8 @@ import { Readable } from "node:stream";
 import { serveAsset } from "./assets.js";
 import { localNode } from "./node.js";
 import { base, dataPath, socketPath } from "./paths.js";
+import { continuous, parsePlaylist } from "./cuts.js";
+import { describeFiles, downloads, patchMedia, patchSession, regroup } from "./remote-media.js";
 import { Tunnel } from "./tunnel.js";
 import { joinUrl, unixFetch } from "./unix-fetch.js";
 import { parseApi } from "./web-config.js";
@@ -134,6 +136,151 @@ async function locate(id, file) {
   return null;
 }
 
+// Sessions osv keeps only a copy of (recorded on fd or another machine): the
+// video, the playlist and the pictures are on the machine that recorded them.
+// What that machine has is asked in the background while /sessions is
+// served, and again before /data and /live.m3u8, so the page can play the
+// video and a LIVE straight from there.
+const where = new Map(); // session id -> machine id, from the last /sessions
+const liveIds = new Set(); // still being recorded on that machine
+const groups = new Map(); // session id -> its LIVE in the last /sessions
+let reportedPreparing = new Set(); // playlists the machines say they are making
+const asked = new Map(); // session id -> when this web asked for a playlist
+const remote = new Map(); // session id -> { d, at, ok, pending }
+function remoteGateway(id) {
+  const g = gateways.get(where.get(id));
+  return g && g.role !== "primary" ? g : null;
+}
+const preparingRemote = (id, ready) =>
+  reportedPreparing.has(id) || (!ready && Date.now() - (asked.get(id) ?? 0) < 60000);
+
+// At most four questions at a time to the other machines.
+let asking = 0;
+const waiting = [];
+async function limited(fn) {
+  while (asking >= 4) await new Promise((resolve) => waiting.push(resolve));
+  asking++;
+  try {
+    return await fn();
+  } finally {
+    asking--;
+    waiting.shift()?.();
+  }
+}
+
+async function readRemote(g, id, live) {
+  const path = "/v1/files/" + encodeURIComponent(id);
+  const response = await gatewayFetch(g, path, { signal: AbortSignal.timeout(5000) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error("HTTP " + response.status);
+  }
+  const { files = [] } = await response.json();
+  const names = new Set(files.map((f) => f.name));
+  const text = async (name) => {
+    if (!names.has(name)) return "";
+    const r = await gatewayFetch(g, path + "/" + name, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) return r.text();
+    await r.body?.cancel();
+    return "";
+  };
+  const playlist = parsePlaylist(await text("media/play.m3u8"), id);
+  const interval = Number(await text("media/interval")) || 0;
+  return { ...describeFiles(files, { playMs: playlist.ms, live }), interval, playlist };
+}
+
+// What the recording machine has of a session, no older than maxAge. A
+// recording still running is asked every few seconds, a finished one every
+// half hour, and a machine that did not answer again after 30 seconds.
+function remoteInfo(id, { maxAge } = {}) {
+  const g = remoteGateway(id);
+  if (!g) return Promise.resolve(null);
+  const live = liveIds.has(id);
+  const age = maxAge ?? (live || preparingRemote(id, false) ? 5000 : 1800000);
+  let entry = remote.get(id);
+  if (!entry) remote.set(id, (entry = { at: 0 }));
+  if (Date.now() - entry.at < (entry.ok ? age : Math.min(age, 30000))) return Promise.resolve(entry.d ?? null);
+  entry.pending ??= limited(() => readRemote(g, id, live))
+    .then((d) => Object.assign(entry, { d, ok: true }), () => Object.assign(entry, { ok: false }))
+    .then(() => entry.d ?? null)
+    .finally(() => Object.assign(entry, { at: Date.now(), pending: null }));
+  return entry.pending;
+}
+
+// /sessions from osv, with the video, length and pictures of the sessions
+// another machine has, as far as they are known now. The rest comes on the
+// next refresh of the page.
+function patchSessions(data) {
+  where.clear();
+  liveIds.clear();
+  groups.clear();
+  for (const s of data.sessions ?? [])
+    if (s.disk === "archive" && s.node) {
+      where.set(s.id, s.node);
+      if (s.status === "remote") liveIds.add(s.id);
+    }
+  reportedPreparing = new Set((data.nodes ?? []).flatMap((n) => n.local?.preparing ?? []));
+  const patch = (s) => {
+    if (!remoteGateway(s.id)) return false;
+    void remoteInfo(s.id);
+    patchSession(s, remote.get(s.id)?.d);
+    return true;
+  };
+  for (const s of data.sessions ?? []) patch(s);
+  for (const group of data.lives ?? []) {
+    if ((group.sources ?? []).map(patch).some(Boolean)) regroup(group);
+    for (const s of group.sources ?? []) groups.set(s.id, group);
+    groups.set(group.id, group);
+  }
+  for (const id of remote.keys()) if (!where.has(id)) remote.delete(id);
+  for (const id of asked.keys()) if (!where.has(id)) asked.delete(id);
+}
+
+// /data from osv, with the playlist, frames and files of the machine that
+// has the session.
+async function patchData(id, body) {
+  const d = await remoteInfo(id, { maxAge: 3000 });
+  if (!d) return body;
+  return Buffer.from(JSON.stringify(patchMedia(JSON.parse(body), d, preparingRemote(id, d.ready))));
+}
+
+// One playlist for the recordings of a LIVE, like osv's /live.m3u8, when a
+// part of it is on another machine.
+async function livePlaylist(req, res, url) {
+  const group = groups.get(url.searchParams.get("id") ?? "");
+  if (!group?.videoIds?.some((v) => remoteGateway(v))) return proxyJson(req, res, url);
+  const active = (group.sources ?? []).some((s) => liveIds.has(s.id)) || group.videoIds.includes(group.activeId);
+  const parts = await Promise.all(group.videoIds.map(async (v) => {
+    if (remoteGateway(v)) return (await remoteInfo(v, { maxAge: active ? 2000 : undefined }))?.playlist;
+    const response = await apiFetch("/media/" + encodeURIComponent(v) + "/play.m3u8").catch(() => null);
+    if (response?.ok) return parsePlaylist(await response.text(), v);
+    await response?.body?.cancel();
+    return null;
+  }));
+  if (!parts.length || parts.some((p) => !p?.ms)) return json(res, {}, 409);
+  res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" });
+  res.end(continuous(parts, active));
+}
+
+// A file of a session, from osv if it has it, otherwise from the machine
+// that recorded it.
+async function download(req, res, url) {
+  const id = url.searchParams.get("id") ?? "";
+  const file = url.searchParams.get("file") ?? "";
+  const g = remoteGateway(id);
+  if (!g || !downloads.includes(file)) return proxyJson(req, res, url);
+  const fromOsv = await apiFetch(url.pathname + url.search).catch(() => null);
+  if (fromOsv?.ok) return pipe(res, fromOsv);
+  await fromOsv?.body?.cancel();
+  const response = await gatewayFetch(g, `/v1/files/${encodeURIComponent(id)}/${file}`, { signal: AbortSignal.timeout(60000) }).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return json(res, { error: "Không đọc được tệp từ " + g.name }, response ? response.status : 502);
+  }
+  res.setHeader("Content-Disposition", 'attachment; filename="' + id + "-" + file + '"');
+  pipe(res, response);
+}
+
 // JSON answers by ETag. The newest 500 are kept.
 const jsonCache = new Map();
 function remember(key, entry) {
@@ -206,8 +353,14 @@ async function proxyJson(req, res, url) {
     fromCache = true;
   }
   // /sessions carries the state of the link for the machine bar.
+  if (url.pathname === "/data" && remoteGateway(url.searchParams.get("id"))) {
+    try {
+      body = await patchData(url.searchParams.get("id"), body);
+    } catch {}
+  }
   if (url.pathname === "/sessions") {
     const data = JSON.parse(body);
+    patchSessions(data);
     data.remote = { ...remoteState(), cachedAt: fromCache ? cached.at : null };
     // A stale answer cannot record or stop anything.
     if (fromCache) data.online = false;
@@ -231,6 +384,10 @@ async function proxyPost(req, res, url) {
           method: "POST", headers: { "x-recorder": "1", "content-type": "application/json" },
           body: JSON.stringify({ type: "prepare", id, interval: url.searchParams.get("interval") ?? "30" }),
         });
+        if (response.ok) {
+          asked.set(id, Date.now());
+          if (remote.has(id)) remote.get(id).at = 0;
+        }
         return json(res, await response.json(), response.status);
       } catch (error) {
         mark(false, error.message);
@@ -278,7 +435,7 @@ async function picture(req, res, url) {
   }
   const media = /^\/media\/([\w.-]+)\/(.+)$/.exec(url.pathname);
   if (!buffer && media) {
-    const g = await locate(media[1], "media/" + media[2]);
+    const g = remoteGateway(media[1]) ?? (await locate(media[1], "media/" + media[2]));
     if (g) {
       const response = await gatewayFetch(g, `/v1/files/${encodeURIComponent(media[1])}/media/${media[2]}`).catch(() => null);
       if (response?.ok) buffer = Buffer.from(await response.arrayBuffer());
@@ -295,7 +452,7 @@ async function picture(req, res, url) {
 
 // HLS of a video: straight from the machine that has it, never kept here.
 async function video(req, res, url, session, name) {
-  const g = await locate(session, "media/" + name);
+  const g = remoteGateway(session) ?? (await locate(session, "media/" + name));
   if (!g) {
     // Maybe osv has it under its own /media route.
     try {
@@ -314,7 +471,7 @@ async function video(req, res, url, session, name) {
 
 function pipe(res, response) {
   const headers = { "Cache-Control": "no-store" };
-  for (const key of ["content-type", "content-length", "content-range", "accept-ranges"])
+  for (const key of ["content-type", "content-length", "content-range", "accept-ranges", "content-disposition"])
     if (response.headers.get(key)) headers[key] = response.headers.get(key);
   res.writeHead(response.status, headers);
   if (!response.body) return res.end();
@@ -429,6 +586,8 @@ const server = createServer(async (req, res) => {
     if (path === "/remote") return json(res, remoteState());
     if (path === "/live-now") return json(res, { jobs: await liveNow(), remote: remoteState() });
     if (path === "/follow") return follow(req, res, url);
+    if (path === "/live.m3u8") return livePlaylist(req, res, url);
+    if (path === "/download") return download(req, res, url);
     const media = /^\/media\/([\w.-]+)\/(play\.m3u8|play\d+\.ts)$/.exec(path);
     if (media) return video(req, res, url, media[1], media[2]);
     if (/^\/media\/[\w.-]+\/[\w.-]+\.jpg$/.test(path) || path === "/account/avatar") return picture(req, res, url);

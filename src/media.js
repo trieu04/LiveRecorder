@@ -104,54 +104,41 @@ async function* follow(file, active) {
     await handle.close();
   }
 }
-export async function prepare(dir, interval, active = () => false) {
-  const video = join(dir, "video.mkv");
-  const out = join(dir, "media");
-  await mkdir(out, { recursive: true });
-  await writeFile(join(out, "interval"), String(interval));
-  const args = [
-    "-nostdin",
-    "-loglevel",
-    "error",
-    "-y",
-    "-i",
-    "pipe:0",
+// TikTok sometimes restarts or skips its clock in the middle of a LIVE, and the
+// copied MKV keeps the jump. A JPEG encoder refuses a frame that is not later
+// than the one before it, so the clock for previews keeps running forward: a
+// step back, or a leap of more than a minute, continues one tick after the
+// previous frame. st/ld keep the offset between frames.
+const steadyClock =
+  "st(1,PTS-STARTPTS+ld(0));" +
+  "if(lte(ld(1),PREV_OUTPTS)+gt(ld(1)-PREV_OUTPTS,60/TB),st(0,ld(0)+PREV_OUTPTS+1-ld(1)));" +
+  "PTS-STARTPTS+ld(0)";
+
+function frameArgs(interval, first = 0) {
+  return [
     "-map",
     "0:v:0",
-    "-map",
-    "0:a:0?",
-    "-c",
-    "copy",
-    "-f",
-    "hls",
-    "-hls_time",
+    "-vf",
+    // The last setpts numbers the chosen frames, so the encoder always gets a
+    // later time even when two of them fall in the same frame period.
+    `setpts='${steadyClock}',select='gte(t,(selected_n+${first})*${interval})',setpts=N*${interval}/TB`,
+    "-fps_mode",
+    "passthrough",
+    "-threads:v",
+    "1",
+    "-q:v",
     "3",
-    "-hls_playlist_type",
-    "event",
-    "-hls_flags",
-    "temp_file",
-    "play.m3u8",
+    "-atomic_writing",
+    "1",
+    "-start_number",
+    String(first),
+    "frame-%06d.jpg",
   ];
-  const first = existsSync(join(out, "frame-000000.jpg")) ? 1 : 0;
-  if (interval)
-    args.push(
-      "-map",
-      "0:v:0",
-      "-vf",
-      `setpts=PTS-STARTPTS,select='gte(t,(selected_n+${first})*${interval})'`,
-      "-fps_mode",
-      "passthrough",
-      "-threads:v",
-      "1",
-      "-q:v",
-      "3",
-      "-atomic_writing",
-      "1",
-      "-start_number",
-      String(first),
-      "frame-%06d.jpg",
-    );
-  const child = spawn("ffmpeg", args, {
+}
+
+// Feed the growing MKV to one ffmpeg run inside the media folder.
+async function run(out, video, active, args) {
+  const child = spawn("ffmpeg", ["-nostdin", "-loglevel", "error", "-y", "-i", "pipe:0", ...args], {
     cwd: out,
     detached: true,
     stdio: ["pipe", "ignore", "inherit"],
@@ -171,4 +158,37 @@ export async function prepare(dir, interval, active = () => false) {
     child.kill();
     throw e;
   }
+}
+
+// Playback and previews run as two ffmpeg processes. A preview failure is
+// only logged, so it never stops the HLS playlist; a playback failure rejects.
+export async function prepare(dir, interval, active = () => false) {
+  const video = join(dir, "video.mkv");
+  const out = join(dir, "media");
+  await mkdir(out, { recursive: true });
+  await writeFile(join(out, "interval"), String(interval));
+  const first = existsSync(join(out, "frame-000000.jpg")) ? 1 : 0;
+  const playback = run(out, video, active, [
+    "-map",
+    "0:v:0",
+    "-map",
+    "0:a:0?",
+    "-c",
+    "copy",
+    "-f",
+    "hls",
+    "-hls_time",
+    "3",
+    "-hls_playlist_type",
+    "event",
+    "-hls_flags",
+    "temp_file",
+    "play.m3u8",
+  ]);
+  const frames = interval
+    ? run(out, video, active, frameArgs(interval, first)).catch((error) =>
+        console.error("Lỗi tạo ảnh xem trước", error.message))
+    : undefined;
+  const [result] = await Promise.allSettled([playback, frames]);
+  if (result.status === "rejected") throw result.reason;
 }

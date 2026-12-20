@@ -1645,7 +1645,7 @@ function historyHTML(s) {
       <div class="facts">${icon("layers-3")}${type} ${icon("users")}${fmt(s.viewers)}
         <small>${bytes(storageSize(s))}</small></div>
       ${s.roomId ? `<small class="roomNumber">Phòng ${esc(s.roomId)}</small>` : ""}
-      ${s.nodeName ? `<small class="nodeName">${nodeBadge(s.node, s.nodeName)}Ghi trên ${esc(s.nodeName)}</small>` : ""}
+      ${s.nodeName ? `<small class="nodeName">Ghi trên ${nodeBadge(s.node, s.nodeName)}</small>` : ""}
       ${joined ? `<small>Đã nối ${recordings.length} lần ghi</small>
         <div class="ribbon">${recordings.map((r, i) => `<i style="flex:${r.playMs || r.ms || 1}" title="Lần ${i + 1} · ${time(r.playMs || r.ms)}"></i>`).join("")}</div>` : ""}
     </div>
@@ -2088,7 +2088,7 @@ function channelHTML(item) {
       activity.push(line("clock-3", statusText, "", " strong"));
     }
     // Same red badge as a recording here; the other machine shares no running time.
-    if (remote) activity.push(`<span class="recordTime live" title="Đang ghi trên máy ${attr(remote.nodeName)}">${nodeBadge(remote.node, remote.nodeName)}Đang ghi trên ${esc(remote.nodeName)}</span>`);
+    if (remote) activity.push(`<span class="recordTime live remote" title="Đang ghi trên máy ${attr(remote.nodeName)}">Đang ghi trên ${nodeBadge(remote.node, remote.nodeName)}</span>`);
     activity.push(session?.started
       ? line("history", "Gần nhất " + localTime(session.started), stamp(session))
       : line("history", "Chưa có phiên"));
@@ -2111,7 +2111,7 @@ function channelHTML(item) {
     if (multiNode() && plan.owner)
       move = `<select class="moveNode" data-move="${key}" aria-label="Chuyển lịch @${key} sang máy khác" ${disabled}>
         ${state.nodes.map((n) => `<option value="${n.id}" ${n.id === plan.owner ? "selected" : ""} ${!n.online && n.id !== plan.owner ? "disabled" : ""}>
-          ${n.id === plan.owner ? "Máy " : "Chuyển sang "}${esc(n.name)} · ${nodeLoad(n)}${n.online ? "" : " · ngoại tuyến"}</option>`).join("")}
+          ${n.id === plan.owner ? "Máy " : "Chuyển sang "}${esc(n.name)}${n.online ? "" : " · ngoại tuyến"}</option>`).join("")}
       </select>`;
   } else if (remote) {
     // Already being recorded by another machine.
@@ -2146,9 +2146,8 @@ function channelHTML(item) {
   card.setAttribute("aria-busy", String(!!pending));
   const img = session?.thumb
     ? `<img loading="lazy" alt="" src="/media/${session.thumbId || session.id}/${session.thumb}">` : "";
-  // Only the duration sits on the cover; status and type live in the text column.
-  const cover = `<div class="preview">${img}${img ? "" : icon(session ? "image" : "radio")}</div>` +
-    (session && !recording ? `<time>${time(session.ms)}</time>` : "");
+  // The cover holds only the picture; status and times live in the text column.
+  const cover = `<div class="preview">${img}${img ? "" : icon(session ? "image" : "radio")}</div>`;
   card.innerHTML = `
     ${session
       ? `<button data-open="${session.id}" class="screen" aria-label="Mở phiên @${key} ${stamp(session)}">${cover}</button>`
@@ -2215,7 +2214,7 @@ function channelDetails(user) {
     status = `<strong class="recBadge">Đang ghi</strong> · ${how} · ${time(session.ms)}`;
   } else if (remote) {
     heading = "Cấu hình đang chạy";
-    status = `<strong class="recBadge">Đang ghi trên ${esc(remote.nodeName)}</strong> ${nodeBadge(remote.node, remote.nodeName)}`;
+    status = `<strong class="recBadge">Đang ghi</strong> trên ${nodeBadge(remote.node, remote.nodeName)}`;
   } else if (plan) {
     heading = "Cấu hình đang chạy";
     const wait = plan.status === "retry" ? "Chờ lượt thử lại"
@@ -2451,7 +2450,7 @@ function renderFavorites(users) {
     const { session, recording } = item;
     // Ticks and live thumbnails update in place, preserving focus and decoded photos.
     const layout = JSON.stringify([{ ...item, session: undefined }, displayName(item.id), ownerPhoto(item.id),
-      state.recorderOnline, [...channelTags], multiNode() && state.nodes.map((n) => item.plan ? [n.id, n.name, n.online, nodeLoad(n)] : [n.id, n.name]),
+      state.recorderOnline, [...channelTags], multiNode() && state.nodes.map((n) => item.plan ? [n.id, n.name, n.online] : [n.id, n.name]),
       recording ? [session.id, session.status, session.quality] : session?.id,
       !recording && [session?.thumb, session?.averageViewers, session?.hearts], session?.started]);
     return { ...item, layout };
@@ -3721,9 +3720,9 @@ function renderNodes() {
       <td>${icon(n.online ? "circle-check" : "circle-off")} ${nodeBadge(n.id)} ${esc(n.name)}${n.role === "primary" ? ' <small class="inline">(chính)</small>' : ""}${n.id === selfId() ? ' <small class="inline">(máy này)</small>' : ""}
         ${n.online ? "" : `<small>Ngoại tuyến${n.lastSeen ? " từ " + localTime(n.lastSeen) : ""}</small>`}
         ${n.checkBlocked ? "<small>Tạm không giao kiểm tra LIVE (lỗi liên tiếp)</small>" : ""}</td>
-      <td>${editable ? `<input class="nodeLabelInput" maxlength="4" value="${attr(n.label ?? "")}" data-label aria-label="Nhãn của ${attr(n.name)}">
-        <select data-color aria-label="Màu của ${attr(n.name)}">${nodeColors.map((c) => `<option value="${c}" ${c === n.color ? "selected" : ""}>${nodeColorNames[c]}</option>`).join("")}</select>` : nodeBadge(n.id)}</td>
-      <td>${nodeLoad(n)}</td><td>${n.plans ?? 0}</td>
+      <td>${editable ? `<span class="labelEdit"><input class="nodeLabelInput" maxlength="4" value="${attr(n.label ?? "")}" data-label aria-label="Nhãn của ${attr(n.name)}">
+        <select data-color aria-label="Màu của ${attr(n.name)}">${nodeColors.map((c) => `<option value="${c}" ${c === n.color ? "selected" : ""}>${nodeColorNames[c]}</option>`).join("")}</select></span>` : nodeBadge(n.id)}</td>
+      <td class="load">${n.jobs}/${n.maxJobs ?? "∞"} dữ liệu<small>${n.videoJobs ?? 0}/${n.maxVideo ?? "∞"} hình</small></td><td>${n.plans ?? 0}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxJobs ?? 0}" data-max-jobs aria-label="Số kênh dữ liệu tối đa của ${attr(n.name)}">` : n.maxJobs ?? "∞"}</td>
       <td>${editable ? `<input type="number" min="0" max="100" value="${n.maxVideo ?? 0}" data-max-video aria-label="Số kênh có hình tối đa của ${attr(n.name)}">` : n.maxVideo ?? "∞"}</td>
       <td>${editable ? `<input type="number" min="0" max="9" value="${n.videoPriority ?? 1}" data-video-priority aria-label="Ưu tiên ghi hình của ${attr(n.name)}">` : n.videoPriority ?? 1}</td>
@@ -3744,16 +3743,22 @@ function renderNodeSettings() {
     const disks = (n.local.storage?.options ?? []).filter((o) => o.online);
     return `<form class="nodeSettings" data-node-settings="${attr(n.id)}">
       <h4>${nodeBadge(n.id)} ${esc(n.name)}${n.online ? "" : ' <small class="inline">(ngoại tuyến)</small>'}</h4>
-      <label>Nội dung mặc định<select name="quality">${Object.entries(qualityNames).map(([q, label]) =>
-        `<option value="${q}" ${q === (d.quality ?? "best") ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
-      <label>Chụp ảnh mỗi (giây)<input name="interval" type="number" min="0" max="3600" value="${attr(d.interval ?? 30)}"></label>
-      <label>Kiểm tra ảnh LIVE (phút)<input name="previewMinutes" type="number" min="0" max="1440" value="${attr(d.previewMinutes ?? 0)}"></label>
-      <label>Độ dài đoạn (phút)<input name="minutes" type="number" min="1" max="999" value="${attr(d.minutes ?? 30)}"></label>
-      <label><span><input name="adaptive" type="checkbox" ${d.adaptive ? "checked" : ""}> Tự điều chỉnh chất lượng</span></label>
-      <label>Ổ lưu<select name="disk">${disks.map((o) =>
-        `<option value="${attr(o.name)}" ${o.name === (n.local.storage?.disk ?? "") ? "selected" : ""}>${esc(o.name || "Thư mục mặc định")}${o.free != null ? " · còn " + (o.free / 1024 ** 3).toFixed(0) + " GB" : ""}</option>`).join("")}</select></label>
-      <button type="submit" ${n.online ? "" : "disabled"}>Lưu cho ${esc(n.name)}</button>
-      <span role="status"></span>
+      <div class="settingFields">
+        <label>Nội dung mặc định<select name="quality">${Object.entries(qualityNames).map(([q, label]) =>
+          `<option value="${q}" ${q === (d.quality ?? "best") ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
+        <label>Chụp ảnh mỗi (giây)<input name="interval" type="number" min="0" max="3600" value="${attr(d.interval ?? 30)}"></label>
+        <label>Kiểm tra ảnh LIVE (phút)<input name="previewMinutes" type="number" min="0" max="1440" value="${attr(d.previewMinutes ?? 0)}"></label>
+        <label>Độ dài đoạn (phút)<input name="minutes" type="number" min="1" max="999" value="${attr(d.minutes ?? 30)}"></label>
+        <label>Ổ lưu<select name="disk">${disks.map((o) =>
+          `<option value="${attr(o.name)}" ${o.name === (n.local.storage?.disk ?? "") ? "selected" : ""}>${esc(o.name || "Thư mục mặc định")}${o.free != null ? " · còn " + (o.free / 1024 ** 3).toFixed(0) + " GB" : ""}</option>`).join("")}</select></label>
+      </div>
+      <div class="adaptiveOption">
+        <label><input name="adaptive" type="checkbox" ${d.adaptive ? "checked" : ""}>Tự điều chỉnh chất lượng</label>
+      </div>
+      <div class="settingActions">
+        <button type="submit" class="primary" ${n.online ? "" : "disabled"}>Lưu cho ${esc(n.name)}</button>
+        <span role="status"></span>
+      </div>
     </form>`;
   }).join("");
   icons();
@@ -3788,8 +3793,8 @@ $("nodeSettings").addEventListener("submit", async (event) => {
   }
 });
 
-// The bar above every page: each machine, and whether this page can still
-// reach the primary.
+// The bar at the top of the channel page: each machine, and whether this page
+// can still reach the primary.
 function renderMachineBar() {
   const nodes = state.nodes ?? [];
   const remote = state.remote;
@@ -3805,93 +3810,6 @@ function renderMachineBar() {
       : "");
   icons();
 }
-
-// "Đang LIVE": every recording on every machine, with a button to follow it.
-let liveNowAt = 0;
-let liveNowMissing = false;
-async function loadLiveNow() {
-  if (liveNowMissing || Date.now() - liveNowAt < 5000) return;
-  liveNowAt = Date.now();
-  let data;
-  try {
-    const r = await fetch("/live-now");
-    if (r.status === 404) return void (liveNowMissing = true);
-    data = await r.json();
-  } catch {
-    return;
-  }
-  const jobs = data.jobs ?? [];
-  $("liveNowArticle").hidden = !jobs.length;
-  $("liveNowCount").textContent = jobs.length || "";
-  $("liveNowList").innerHTML = `<table class="liveNowTable"><thead><tr><th>Kênh</th><th>Máy</th><th>Chế độ</th><th>Bắt đầu</th><th></th></tr></thead><tbody>
-    ${jobs.map((j) => `<tr>
-      <td>@${esc(j.name)}</td><td>${nodeBadge(j.node, j.nodeName)} ${esc(j.nodeName ?? "")}</td>
-      <td>${esc(qualityNames[j.quality] ?? "")}</td><td>${j.started ? localTime(j.started) : ""}</td>
-      <td>${j.id ? `<button type="button" data-follow="${attr(j.id)}" data-follow-name="${attr(j.name)}">${icon("eye")}Theo dõi</button>` : ""}</td>
-    </tr>`).join("")}</tbody></table>`;
-  icons();
-}
-$("liveNowList").onclick = (event) => {
-  const button = event.target.closest("[data-follow]");
-  if (button) openFollow(button.dataset.follow, button.dataset.followName);
-};
-
-// Following a LIVE as it happens: comments, gifts and viewers from the
-// journal, read from the recording machine (or osv's copy, up to 30 s late).
-let followStream = null;
-const followTypes = { chat: "", gift: "tặng", member: "vào phòng", like: "thả tim", follow: "theo dõi", share: "chia sẻ", social: "", questionNew: "hỏi" };
-function openFollow(sessionId, channel) {
-  followStream?.close();
-  $("followTitle").querySelector("span").textContent = "@" + channel;
-  $("followSource").textContent = "Đang kết nối…";
-  $("followSource").classList.remove("late");
-  $("followStats").textContent = "";
-  $("followList").replaceChildren();
-  if (!$("follow").open) $("follow").showModal();
-  icons();
-  followStream = new EventSource("/follow?id=" + encodeURIComponent(sessionId));
-  followStream.addEventListener("source", (event) => {
-    const source = JSON.parse(event.data);
-    $("followSource").textContent = source.error ?? (source.direct
-      ? `Trực tiếp từ máy ${source.name}`
-      : `Đang đọc bản sao ở ${source.name}, có thể trễ đến 30 giây`);
-    $("followSource").classList.toggle("late", !source.direct);
-  });
-  followStream.addEventListener("lines", (event) => {
-    const items = [];
-    for (const line of JSON.parse(event.data)) {
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (row.viewers != null || row.hearts != null)
-        $("followStats").textContent = [row.viewers != null ? row.viewers.toLocaleString("vi-VN") + " người xem" : "",
-          row.hearts != null ? row.hearts.toLocaleString("vi-VN") + " tim" : ""].filter(Boolean).join(" · ");
-      if (!(row.type in followTypes) || (row.type === "like" && !row.nickname)) continue;
-      const who = row.nickname || row.username || "";
-      const what = row.type === "chat" ? row.comment
-        : row.type === "gift" ? `${followTypes.gift} ${row.gift ?? "quà"}${row.repeatCount > 1 ? " ×" + row.repeatCount : ""}`
-        : row.type === "questionNew" ? `${followTypes.questionNew}: ${row.comment ?? ""}`
-        : followTypes[row.type] || row.comment || row.type;
-      const li = document.createElement("li");
-      li.innerHTML = `<time>${new Date(row.at).toLocaleTimeString("vi-VN")}</time><span><b>${esc(who)}</b> ${esc(what ?? "")}</span>`;
-      items.push(li);
-    }
-    if (!items.length) return;
-    const list = $("followList");
-    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 20;
-    list.append(...items);
-    while (list.children.length > 300) list.firstChild.remove();
-    if (atBottom) list.scrollTop = list.scrollHeight;
-  });
-}
-$("closeFollow").onclick = () => $("follow").close();
-$("follow").addEventListener("close", () => {
-  followStream?.close();
-  followStream = null;
-});
 
 $("nodeList").addEventListener("input", (event) => {
   const row = event.target.closest("[data-node]");
@@ -4136,7 +4054,7 @@ function openRecorder(initialChannel, plan, readOnly = false) {
   $("nodeField").hidden = !multiNode() || !!plan;
   if (!$("nodeField").hidden)
     $("recordNode").innerHTML = `<option value="auto">Tự chọn theo tải</option>` + state.nodes.map((n) =>
-      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)} · ${nodeLoad(n)}${n.maxVideo === 0 ? " · không ghi hình" : ""}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
+      `<option value="${n.id}" ${n.online ? "" : "disabled"}>${esc(n.name)}${n.maxVideo === 0 ? " · không ghi hình" : ""}${n.online ? "" : " · ngoại tuyến"}</option>`).join("");
   let selectedUser = initialChannel?.toLowerCase();
   fillConfig(plan || channelConfig(selectedUser));
   if (initialChannel) input.value = "@" + initialChannel;
@@ -4446,7 +4364,6 @@ async function refresh() {
       $("settingsTarget").hidden = false;
       $("settingsTarget").textContent = `Trang này lấy dữ liệu từ máy chính ${primary?.name ?? ""}. Kiểm tra LIVE, Ghi và xem lại, Lưu trữ bên dưới là cài đặt của máy đó; cài đặt của từng máy ở mục Máy ghi.`;
     }
-    if (!$("library").hidden) void loadLiveNow();
     if (listing()) {
       if (JSON.stringify(prev) !== JSON.stringify(state)) library();
     } else if (!$("statsPage").hidden) {

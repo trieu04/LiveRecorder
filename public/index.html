@@ -16,14 +16,14 @@
         <button id="archive" class="on">
           <i data-lucide="radio-tower"></i>Kênh
         </button>
-        <button id="recordingsTab">
-          <i data-lucide="library"></i>Đã ghi
+        <button id="dash">
+          <i data-lucide="panels-top-left"></i>Phòng xem
         </button>
         <button id="statsTab">
           <i data-lucide="chart-column"></i>Thống kê
         </button>
-        <button id="dash">
-          <i data-lucide="panels-top-left"></i>Phòng xem
+        <button id="recordingsTab">
+          <i data-lucide="library"></i>Đã ghi
         </button>
         <button id="settingsTab"><i data-lucide="settings"></i>Cài đặt</button>
       </nav>
@@ -49,7 +49,11 @@
       <small id="railEmpty" hidden>Không có phiên phù hợp.</small>
       <button id="railSample"><i data-lucide="flask-conical"></i>Dữ liệu mẫu</button>
     </aside>
-    <aside id="statsRail" aria-label="Chọn kênh thống kê">
+    <aside id="statsRail" aria-label="Chọn kênh hoặc phân khúc thống kê">
+      <div id="statsView" class="segmented" role="group" aria-label="Chế độ thống kê">
+        <button type="button" data-view="channel" aria-pressed="true"><i data-lucide="user-round"></i>Kênh</button>
+        <button type="button" data-view="market" aria-pressed="false"><i data-lucide="chart-scatter"></i>Thị trường</button>
+      </div>
       <label
         ><i data-lucide="search"></i
         ><input type="search" id="statsRailSearch" placeholder="Tìm kênh…" aria-label="Tìm kênh"
@@ -64,7 +68,6 @@
       <code>pnpm run recorder</code>.
     </div>
     <div id="warning" role="alert"></div>
-    <div id="machineBar" role="status" aria-label="Máy ghi" hidden></div>
     <div id="settingsPage" hidden>
       <h1>Cài đặt</h1>
       <p id="settingsTarget" hidden></p>
@@ -143,6 +146,7 @@
       </article>
     </div>
     <div id="library">
+      <div id="machineBar" role="status" aria-label="Máy ghi" hidden></div>
       <section class="pageHead">
         <div>
           <h1>Kênh <em id="favoriteCount"></em></h1>
@@ -176,10 +180,6 @@
           <option value="name">Tên A–Z</option>
         </select>
       </div>
-      <article id="liveNowArticle" hidden>
-        <h2><i data-lucide="radio"></i>Đang LIVE <em id="liveNowCount"></em></h2>
-        <div id="liveNowList"></div>
-      </article>
       <div id="tagFilter" role="group" aria-label="Lọc theo nhãn" hidden></div>
       <div id="favoriteGrid"></div>
       <div id="noChannels" hidden>
@@ -245,10 +245,6 @@
         </div>
       </section>
       <div class="filters statsFilters">
-        <div id="statsView" class="segmented" role="group" aria-label="Chế độ thống kê">
-          <button type="button" data-view="channel" aria-pressed="true"><i data-lucide="user-round"></i>Kênh</button>
-          <button type="button" data-view="market" aria-pressed="false"><i data-lucide="chart-scatter"></i>Thị trường</button>
-        </div>
         <select id="statsChannel" aria-label="Kênh"></select>
         <select id="statsSegment" aria-label="Phân khúc" hidden></select>
         <div id="statsDays" class="segmented" role="group" aria-label="Khoảng thời gian">
@@ -669,18 +665,6 @@
       </button>
     </section>
     <div id="viewerBody" aria-live="polite"></div>
-  </dialog>
-  <dialog id="follow" aria-labelledby="followTitle">
-    <section>
-      <h2 id="followTitle"><i data-lucide="radio"></i><span></span></h2>
-      <button id="closeFollow" aria-label="Đóng theo dõi LIVE" aria-keyshortcuts="Escape">
-        <kbd aria-hidden="true">Esc</kbd>
-        <i data-lucide="x"></i>
-      </button>
-    </section>
-    <p id="followSource" role="status"></p>
-    <p id="followStats"></p>
-    <ol id="followList" aria-live="polite"></ol>
   </dialog>
   <dialog id="music" aria-labelledby="musicTitle">
     <section>

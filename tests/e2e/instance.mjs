@@ -29,6 +29,7 @@ const dir = process.env.LIVE_RECORDER_DIR;
 const name = process.argv[2].toLowerCase();
 const log = journal(dir, process.argv[4]);
 log("connected", { roomId: "room-" + name, viewerCount: 5, totalLikeCount: 1 });
+process.send?.({ connected: true });
 const user = { userId: "7000000000000000001", uniqueId: "fan", nickname: "Fan" };
 let n = 0;
 const live = () => { try { return JSON.parse(readFileSync(join(process.env.LIVE_RECORDER_HOME, "live.json"), "utf8")); } catch { return []; } };

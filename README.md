@@ -61,7 +61,7 @@ Khi chạy nhiều máy:
 - Máy chính sao lưu `state.sqlite` mỗi ngày vào `.recorder/backups/`, giữ 7 bản. `pnpm db:rebuild` trên máy chính dựng lại `events.sqlite` từ phiên của chính nó và `.recorder/archive/`.
 - `pnpm node:list` liệt kê các máy. `pnpm node:revoke <tên>` thu hồi token của một máy, lịch của máy đó chuyển sang máy khác.
 
-Web chạy trên Mac và lấy dữ liệu từ máy chính: trên máy chính chạy `pnpm run api` (thay cho web), trên Mac chạy `pnpm node:web ssh://osv/…/api.sock` một lần rồi `pnpm run web`. Thanh máy, bảng "Đang LIVE", theo dõi LIVE và cài đặt từng máy nằm trên trang này. Chi tiết và cách dựng từng máy ở `docs/multi-server-web.md`. Kênh có hình vào máy có "Ưu tiên hình" nhỏ hơn trước (`pnpm node:set fd video_priority=1`).
+Web chạy trên Mac và lấy dữ liệu từ máy chính: trên máy chính chạy `pnpm run api` (thay cho web), trên Mac chạy `pnpm node:web ssh://osv/…/api.sock` một lần rồi `pnpm run web`. Thanh máy ở đầu trang Kênh, cài đặt từng máy ở mục "Máy ghi" trong Cài đặt. Chi tiết và cách dựng từng máy ở `docs/multi-server-web.md`. Kênh có hình vào máy có "Ưu tiên hình" nhỏ hơn trước (`pnpm node:set fd video_priority=1`).
 
 Trên Linux, recorder và api chạy bằng systemd (`deploy/systemd/`). Linux không có ShazamKit, nên tìm nhạc chỉ chạy trên Mac. Web chỉ nghe `127.0.0.1`, api chỉ nghe socket `.recorder/api.sock`.
 

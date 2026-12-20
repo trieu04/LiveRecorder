@@ -129,6 +129,32 @@ try {
   assert.equal((await frame.arrayBuffer()).byteLength, 4);
   const hls = await fetch(mac.url + `/media/${job.id}/play.m3u8`);
   assert.match(await hls.text(), /EXTM3U/);
+
+  step("Phiên trên fd phát được từ web Mac: /sessions, /data, /live.m3u8 và tệp gốc lấy từ fd");
+  writeFileSync(join(fdDir, "play.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\nplay0.ts\n");
+  writeFileSync(join(fdDir, "play0.ts"), Buffer.alloc(188, 0x47));
+  writeFileSync(join(fdDir, "interval"), "30");
+  writeFileSync(join(fd.home, "recordings", job.id, "video.mkv"), Buffer.alloc(64, 1));
+  let shown;
+  await until(async () => (shown = (await sessions()).sessions.find((x) => x.id === job.id))?.playMs === 2000,
+    { message: "playMs of the fd session not known on the Mac" });
+  assert.equal(shown.video, true);
+  assert.equal(shown.thumb, "frame-000001.jpg");
+  assert.deepEqual((await sessions()).lives.find((x) => x.sources.some((y) => y.id === job.id)).videoIds, [job.id]);
+  const data = await mac.get("/data?id=" + job.id);
+  assert.equal(data.media.ready, true);
+  assert.equal(data.media.interval, 30);
+  assert.deepEqual(data.media.frames, ["frame-000001.jpg"]);
+  assert.ok(data.available.includes("video.mkv"));
+  const live = await (await fetch(mac.url + "/live.m3u8?id=" + job.id)).text();
+  assert.match(live, new RegExp(`/media/${job.id}/play0\\.ts`));
+  assert.doesNotMatch(live, /ENDLIST/, "a LIVE still recording has no end");
+  const segment = await fetch(mac.url + `/media/${job.id}/play0.ts`);
+  assert.equal((await segment.arrayBuffer()).byteLength, 188);
+  const original = await fetch(mac.url + `/download?id=${job.id}&file=video.mkv`);
+  assert.equal(original.status, 200);
+  assert.match(original.headers.get("content-disposition"), /video\.mkv/);
+  assert.equal((await original.arrayBuffer()).byteLength, 64);
   cut("fd");
   await until(async () => (await mac.get("/remote")).media.find((m) => m.id === fdId).state !== "up", { message: "fd tunnel still up" });
   assert.equal((await fetch(mac.url + `/media/${job.id}/frame-000001.jpg`)).status, 200, "frame not from the disk cache");

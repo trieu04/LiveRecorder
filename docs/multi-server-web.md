@@ -40,6 +40,8 @@ Không máy nào mở cổng TCP ra ngoài. Mọi tunnel chuyển tiếp Unix so
 - Dữ liệu JSON đi qua `api.sock`. Mỗi câu trả lời được giữ trong bộ nhớ cùng ETag. Lần sau hỏi kèm `If-None-Match`, không đổi thì `osv` trả 304 và Mac dùng bản đã giữ.
 - Ảnh (bìa, avatar, ảnh chụp, ảnh xem trước) giữ trên đĩa Mac ở `.recorder/web-cache/`, tối đa 2 GB, bỏ ảnh lâu không xem trước. Ảnh lấy từ `osv`, không có thì lấy từ máy đã ghi.
 - Video (HLS) đi thẳng từ máy đã ghi qua `media.sock` của máy đó, không giữ lại. Chuẩn bị HLS cho phiên trên `fd` thì `fd` làm (lệnh `prepare`).
+- `osv` chỉ giữ bản sao nhật ký của phiên ghi trên máy khác, không có video, danh sách phát và phần lớn ảnh. Web trên Mac hỏi máy đã ghi (`GET /v1/files/<phiên>` trên `media.sock`) rồi bổ sung vào câu trả lời của `osv` (`src/remote-media.js`): độ dài bản phát, có video, ảnh bìa trong `/sessions`; bản phát sẵn sàng, ảnh chụp, tệp gốc trong `/data`. Phiên đang ghi hỏi lại mỗi vài giây, phiên đã xong mỗi nửa giờ, không quá 4 câu hỏi cùng lúc.
+- `/live.m3u8` (phát nối các lần ghi cùng phòng, kể cả phiên đang LIVE) ghép từ `play.m3u8` của máy đang giữ từng phần. Đoạn video và tệp gốc (`/download`) lấy thẳng từ máy đó.
 - Lệnh (ghi, dừng, sửa) luôn gửi tới `osv`, không bao giờ giữ lại.
 - Mất `osv`: trang hiện dữ liệu đã giữ, thanh máy báo "Mất kết nối máy chính", mọi thao tác sửa trả lỗi. Nối lại thì như cũ.
 
@@ -87,7 +89,7 @@ pnpm node:web ssh://osv/<đường dẫn tuyệt đối>/.recorder/api.sock --ho
 pnpm run web             # mở http://127.0.0.1:7450
 ```
 
-`--host <tên máy>=<tên SSH>` khi tên máy trong LiveRecorder khác tên trong `~/.ssh/config`. Mac cần SSH thẳng tới `fd` để xem ảnh, video và theo dõi LIVE trên `fd`. Không có thì vẫn theo dõi được qua bản trên `osv` (trễ hơn). `pnpm node:web off` để quay về web cũ.
+`--host <tên máy>=<tên SSH>` khi tên máy trong LiveRecorder khác tên trong `~/.ssh/config`. Ghi mọi `--host` trong cùng một lệnh, vì lệnh mới thay cả danh sách cũ. Cổng, người dùng và `ProxyJump` đặt trong `~/.ssh/config`. Đường tới `media.sock` của máy kia do máy đó báo lên `osv`, Mac không cần biết. Máy kia phải cho `AllowStreamLocalForwarding` vì tunnel media không có đường lùi qua cổng TCP. Mac cần SSH thẳng tới `fd` để xem ảnh, video và theo dõi LIVE trên `fd`. Không có thì vẫn theo dõi được qua bản trên `osv` (trễ hơn). `pnpm node:web off` để quay về web cũ.
 
 Mac chỉ ghi khi cần: cho Mac làm máy phụ như `fd` (`pnpm node:join ssh://osv/…/sync.sock <token>`), chạy recorder trên Mac khi muốn ghi và chọn Mac ở ô "Máy ghi". Khi recorder Mac đang chạy, "Tự chọn theo tải" cũng có thể giao việc cho Mac, nên đặt giới hạn thấp (`pnpm node:set "Mac mini" max_jobs=2 max_video=1`) và "Ưu tiên hình" lớn hơn `fd` và `osv`.
 

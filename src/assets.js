@@ -10,6 +10,7 @@ const assets = {
   "/app.js": "public/app.js",
   "/gifts.js": "public/gifts.js",
   "/gift-prices.js": "public/gift-prices.js",
+  "/route-time.js": "public/route-time.js",
   "/style.css": "public/style.css",
   "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
 };

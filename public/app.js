@@ -1,4 +1,5 @@
 import { giftEvents, giftBins } from "./gifts.js";
+import { routeSecond, readRouteSecond } from "./route-time.js";
 const $ = (id) => document.getElementById(id);
 const icon = (name) => '<i data-lucide="' + name + '"></i>';
 function icons() {
@@ -5586,15 +5587,9 @@ $("zoom").oninput = () => zoomTo($("zoom").value);
 $("zoomIn").onclick = () => zoomTo(Number($("zoom").value) + 1);
 $("zoomOut").onclick = () => zoomTo(Number($("zoom").value) - 1);
 $("fit").onclick = () => zoomTo(1);
-video.addEventListener("timeupdate", () => {
-  moveNeedle();
-  if (
-    timelineMedia &&
-    video.readyState &&
-    Math.floor(cursorSeconds()) !== lastSavedSecond
-  )
-    saveRoute();
-});
+// Playing only moves the needle. t= in the address changes on pause, seek and
+// leaving the page, so the browser's history doesn't fill with one address a second.
+video.addEventListener("timeupdate", moveNeedle);
 for (const event of ["seeking", "seeked", "pause"])
   video.addEventListener(event, () => {
     if (!timelineMedia || !video.readyState || switching) return;
@@ -5609,10 +5604,9 @@ new ResizeObserver(() => {
   reveal(cursorSeconds() * 1000);
 }).observe(viewport);
 
-// Page changes get a history entry. Scrubbing, zoom and filters update it in place.
+// Page changes get a history entry. Scrubbing, zoom, filters and t= update it in place.
 let routing = false,
-  routeVersion = 0,
-  lastSavedSecond = -1;
+  routeVersion = 0;
 function saveRoute(push = false) {
   if (routing || switching) return;
   const params = new URLSearchParams();
@@ -5661,9 +5655,7 @@ function saveRoute(push = false) {
       if ($("limitFeed").checked) params.set("segment", "1");
       if (statsRange) params.set("range", statsRange.join("-"));
       if ($("music").open) params.set("music", "1");
-      const at = cursorSeconds();
-      if (at > 0) params.set("t", String(Math.round(at * 1000) / 1000));
-      lastSavedSecond = Math.floor(at);
+      put("t", routeSecond(cursorSeconds()) ?? "");
     }
   }
   document.title =
@@ -5737,8 +5729,8 @@ async function restoreRoute() {
           feed();
         }
       }
-      const at = Number(params.get("t"));
-      if (Number.isFinite(at) && at > 0) seek(at);
+      const at = readRouteSecond(params.get("t"));
+      if (at) seek(at);
       if (params.has("music") && music) openMusic();
     }
     if (params.has("period")) changePeriod(params.get("period"));
@@ -5752,6 +5744,9 @@ async function restoreRoute() {
 }
 window.addEventListener("popstate", restoreRoute);
 window.addEventListener("pagehide", () => saveRoute());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) saveRoute();
+});
 for (const field of [
   "lookup",
   "kind",

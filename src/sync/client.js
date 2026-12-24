@@ -71,6 +71,16 @@ export class SyncClient {
     this.poll?.abort();
   }
 
+  // The recorder is stopping on purpose: one last report without recordings,
+  // so the primary does not take them over once this machine goes quiet.
+  leave() {
+    if (!this.ready || this.stopped) return;
+    this.request("/sync/status", {
+      method: "POST", signal: AbortSignal.timeout(3000),
+      body: { ...this.status(), jobs: [], leaving: true, pending: outboxSize(this.db), version: PROTOCOL },
+    }).catch(() => {});
+  }
+
   // Upload soon, e.g. right after a recording ends.
   kick() {
     this.nextUpload = 0;

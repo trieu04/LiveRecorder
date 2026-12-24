@@ -6025,3 +6025,13 @@ dialog:has(.channelCard) {
   margin: 26px 0 4px;
   font-size: 16px;
 }
+
+/* A recording another machine took over when its own machine went quiet. */
+.channelMeta .metaItem.takeover,
+.channelMeta .metaItem.takeover svg.lucide,
+small.takeover {
+  color: #9a6a00;
+}
+small.takeover .nodeBadge {
+  vertical-align: baseline;
+}

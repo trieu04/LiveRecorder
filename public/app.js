@@ -1166,6 +1166,20 @@ function nodeBadge(id, fallbackName) {
   const color = nodeColors.includes(n?.color) ? n.color : nodeColors[Math.max(index, 0) % nodeColors.length];
   return `<span class="nodeBadge node-${color}" title="${attr(name)}${id && id === selfId() ? " · máy này" : ""}">${esc(label)}</span>`;
 }
+// A recording that one machine took over when another went quiet (power cut,
+// network down), or one still waiting for a machine with room.
+const takeoverOf = (key) => state.takeovers?.find((t) => t.name === String(key ?? "").toLowerCase());
+function takeoverText(t) {
+  if (t.waiting) return `${esc(t.fromName ?? "Máy khác")} mất kết nối, chưa máy nào còn chỗ ghi thay`;
+  const dataOnly = t.wanted && t.quality && t.wanted !== t.quality;
+  return `Ghi thay ${nodeBadge(t.from, t.fromName)}` + (dataOnly ? " · chỉ dữ liệu vì hết chỗ ghi hình" : "");
+}
+function takeoverTitle(t) {
+  const from = t.fromName ?? "Máy khác";
+  if (t.waiting) return `${from} mất kết nối lúc ${localTime(t.at)} khi đang ghi kênh này. Máy nào có chỗ trống sẽ ghi tiếp.`;
+  return `${from} mất kết nối lúc ${localTime(t.at)}, ${t.nodeName ?? "máy khác"} ghi tiếp kênh này tới khi hết LIVE.`
+    + (t.back ? ` ${from} đã kết nối lại nhưng không còn ghi kênh này.` : "");
+}
 // Data-only and video recordings have separate limits.
 // The machine a channel row belongs to: where it records, else its plan's owner.
 const channelNodeOf = (item) =>
@@ -2085,6 +2099,9 @@ function channelHTML(item) {
     target="_blank" rel="noopener noreferrer" title="Mở trang TikTok của @${key}">${icon("external-link")}<span>tiktok.com/@${esc(key)}</span></a>`);
   // Changing state: live numbers, waiting status and history.
   const activity = [];
+  const standIn = multiNode() && takeoverOf(key);
+  if (standIn && (standIn.waiting || recording || remote))
+    activity.push(line(standIn.waiting ? "triangle-alert" : "life-buoy", takeoverText(standIn), takeoverTitle(standIn), " strong takeover"));
   if (recording) {
     // Recording time leads the activity column; the cover keeps only the picture.
     activity.push(`<time class="recordTime ${session.status}" title="Thời gian ghi">${time(session.ms)}</time>`);
@@ -2254,15 +2271,18 @@ function channelDetails(user) {
     : plan ? (plan.ownerName ? nodeBadge(plan.owner, plan.ownerName) + esc(plan.ownerName) : "Đang chọn máy") +
       (plan.home && plan.home !== plan.owner ? " · máy nhà " + esc(nodeById(plan.home)?.name ?? "") : "")
     : savedNodeText(key) + (savedNode(key) ? "" : multiNode() ? " · máy chính chọn theo tải" : " · máy này");
+  const standIn = takeoverOf(key);
+  const takeover = standIn && (standIn.waiting || session || remote)
+    ? `<br><small class="takeover">${takeoverText(standIn)}. ${esc(takeoverTitle(standIn))}</small>` : "";
   const where = job?.folder || plan?.folder || job?.disk || plan?.disk;
   // Another machine's job settings are not shared; its plan, if any, still is.
-  const config = remote && !plan ? fact("Trạng thái", status) + fact("Máy", machine) : [
+  const config = remote && !plan ? fact("Trạng thái", status) + fact("Máy", machine + takeover) : [
     fact("Trạng thái", status),
     fact("Nội dung", esc(content.trim())),
     hasVideo(cfg.quality) ? fact("Thích ứng", cfg.adaptive ? "Bật · tự hạ chất lượng khi mạng yếu" : "Tắt") : "",
     fact("Ảnh", capture),
     session?.started ? fact("Bắt đầu", localTime(session.started)) : "",
-    fact("Máy", machine),
+    fact("Máy", machine + takeover),
     fact("Lưu tại", where ? esc(job?.disk || plan?.disk || where) : "", where || ""),
   ].join("");
 
@@ -3807,6 +3827,16 @@ $("nodeSettings").addEventListener("submit", async (event) => {
   }
 });
 
+// What other machines record for this one since it went quiet: "osv ghi thay 2 kênh".
+function standIns(n) {
+  const list = (state.takeovers ?? []).filter((t) => t.from === n.id);
+  if (!list.length) return "";
+  const by = new Map();
+  for (const t of list.filter((t) => !t.waiting)) by.set(t.nodeName ?? "máy khác", (by.get(t.nodeName ?? "máy khác") ?? 0) + 1);
+  const waiting = list.filter((t) => t.waiting).length;
+  return [...by].map(([name, count]) => ` · ${esc(name)} ghi thay ${count} kênh`).join("")
+    + (waiting ? ` · ${waiting} kênh chưa có máy ghi thay` : "");
+}
 // The bar at the top of the channel page: each machine, and whether this page
 // can still reach the primary.
 function renderMachineBar() {
@@ -3817,7 +3847,7 @@ function renderMachineBar() {
   const tunnelDown = (id) => remote?.media?.find((m) => m.id === id && m.id !== remote.node.id && m.state !== "up");
   $("machineBar").innerHTML = nodes.map((n) => `<span class="machine">
       <span class="dot ${n.online ? "" : "off"}" aria-hidden="true"></span>${nodeBadge(n.id)} ${esc(n.name)}
-      <small>${n.online ? nodeLoad(n) : "ngoại tuyến"}${tunnelDown(n.id) ? " · chưa xem được ảnh và video" : ""}</small>
+      <small>${n.online ? nodeLoad(n) : "ngoại tuyến"}${tunnelDown(n.id) ? " · chưa xem được ảnh và video" : ""}${standIns(n)}</small>
     </span>`).join("")
     + (remote && !remote.online
       ? `<span class="readOnly">Mất kết nối máy chính từ ${localTime(remote.since)}${remote.cachedAt ? ", đang xem dữ liệu lúc " + localTime(remote.cachedAt) : ""}. Chưa sửa hay ghi được gì cho tới khi nối lại.</span>`
@@ -3865,8 +3895,11 @@ const systemLabels = {
   recordingDeleted: "Xóa phiên",
   ffmpegExit: "ffmpeg dừng bất thường",
   checkError: "Lỗi kiểm tra LIVE",
+  takeover: "Ghi thay máy mất kết nối",
+  takeoverEnd: "Trả lại phiên ghi",
 };
-const moveReasons = { full: "máy giữ đã đủ phiên", offline: "máy giữ ngoại tuyến", home: "về máy nhà" };
+const moveReasons = { full: "máy giữ đã đủ phiên", offline: "máy giữ ngoại tuyến", home: "về máy nhà",
+  takeover: "máy giữ mất kết nối khi đang ghi", back: "máy giữ vẫn đang ghi" };
 async function loadSystemLog() {
   if (!multiNode()) return ($("systemLog").innerHTML = "");
   try {
@@ -3876,6 +3909,9 @@ async function loadSystemLog() {
       const detail = e.type === "planMoved"
         ? ` @${e.channel} → ${nodeById(e.data?.to)?.name ?? "máy khác"} (${moveReasons[e.data?.reason] ?? "bằng tay"})`
         : e.type === "noteOverwritten" ? ` @${e.channel}: bản cũ "${e.data?.old}"`
+        : e.type === "takeover" ? ` @${e.channel}: ${nodeById(e.data?.to)?.name ?? "máy khác"} ghi thay ${nodeById(e.data?.from)?.name ?? "máy khác"}`
+          + (e.data?.wanted && e.data.wanted !== e.data.quality ? " (chỉ dữ liệu, hết chỗ ghi hình)" : "")
+        : e.type === "takeoverEnd" ? ` @${e.channel}: ${nodeById(e.data?.to)?.name ?? "máy khác"} vẫn đang ghi, ${nodeById(e.data?.from)?.name ?? "máy khác"} dừng bản ghi thay`
         : e.channel ? " @" + e.channel : e.data?.reason ? ": " + e.data.reason : "";
       return `<li><time>${localTime(e.at)}</time> ${esc(e.nodeName ?? "")} · ${esc(systemLabels[e.type] + detail)}</li>`;
     }).join("") : "<li>Chưa có sự kiện.</li>";

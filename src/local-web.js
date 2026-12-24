@@ -913,6 +913,7 @@ const handler = async (req, res) => {
           sync: snapshot.sync ?? null,
           nodes: snapshot.nodes ?? [],
           remoteJobs: snapshot.remoteJobs ?? [],
+          takeovers: snapshot.takeovers ?? [],
           liveRound: snapshot.liveRound,
           supportsQuality: true,
           supportsAdaptive: !!snapshot.supportsAdaptive,
@@ -921,8 +922,8 @@ const handler = async (req, res) => {
           plans: snapshot.plans,
           checks: snapshot.unavailable ? readChecks() : snapshot.checks,
           recordingConfigs: Object.fromEntries(
-            snapshot.jobs.map(({ id, mode, quality, adaptive, interval, previewMinutes, disk, folder }) =>
-              [id, { mode, quality, adaptive, interval, previewMinutes, disk, folder }],
+            snapshot.jobs.map(({ id, mode, quality, adaptive, interval, previewMinutes, disk, folder, takeover }) =>
+              [id, { mode, quality, adaptive, interval, previewMinutes, disk, folder, ...(takeover ? { takeover } : {}) }],
             ),
           ),
           storage: storage(),

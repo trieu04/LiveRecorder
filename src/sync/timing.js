@@ -8,6 +8,7 @@ export const timing = {
   status: ms(15000),         // a secondary reports its jobs and checks
   online: ms(45000),         // without a status for this long, a machine is offline
   failover: ms(5 * 60000),   // offline this long: its plans move elsewhere
+  takeover: ms(60000),       // no status this long: its running recordings start on another machine
   command: ms(60000),        // an immediate command expires
   events: ms(30000),         // journal upload while recording
   uploadSlice: ms(10000),    // longest upload before the next pull

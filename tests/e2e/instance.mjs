@@ -22,13 +22,20 @@ export async function liveNow(name) {
 }
 `);
   await writeFile(join(root, "src/record.js"), `
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { journal, analyze } from "./analysis.js";
 const dir = process.env.LIVE_RECORDER_DIR;
+// What the recorder asked for: channel, picture interval, quality, flags.
+writeFileSync(join(dir, "fake-args.json"), JSON.stringify(process.argv.slice(2)));
 const name = process.argv[2].toLowerCase();
 const log = journal(dir, process.argv[4]);
-log("connected", { roomId: "room-" + name, viewerCount: 5, totalLikeCount: 1 });
+// FAKE_NUMERIC_ROOM: a room id the web accepts, so parts from two machines
+// group as one LIVE (one room per channel and run of the check).
+const room = process.env.FAKE_NUMERIC_ROOM
+  ? String(1e15 + [...name].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) % 1e12 + Number(process.env.FAKE_NUMERIC_ROOM))
+  : "room-" + name;
+log("connected", { roomId: room, viewerCount: 5, totalLikeCount: 1 });
 process.send?.({ connected: true });
 const user = { userId: "7000000000000000001", uniqueId: "fan", nickname: "Fan" };
 let n = 0;

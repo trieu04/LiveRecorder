@@ -52,6 +52,21 @@ Không máy nào mở cổng TCP ra ngoài. Mọi tunnel chuyển tiếp Unix so
 - `GET /follow?id=`: bình luận, quà và số người xem của phiên đang ghi, bằng server-sent events. Web trên Mac đọc phần mới của `events.jsonl` từ máy đang ghi mỗi 2 giây (HTTP Range).
 - Không tới được máy đang ghi thì đọc bản sao trên `osv` (`GET /journal`), trễ tối đa khoảng 30 giây. Sự kiện `source` cho biết đang đọc từ đâu.
 
+## Ghi thay khi một máy mất kết nối
+
+Ví dụ: `fd` mất điện hoặc rớt mạng khi đang ghi. Máy chính (`osv`) lo việc này trong recorder, không cần bật gì thêm.
+
+- **Phát hiện:** máy phụ báo `/sync/status` mỗi 15 giây. Sau 45 giây không có báo cáo, máy đó hiện "ngoại tuyến". Sau 60 giây (`timing.takeover`), máy chính ghi thay mọi kênh mà báo cáo cuối của máy đó còn đang ghi.
+- **Ghi thay như cũ:** cùng chất lượng (có hình nếu bản gốc có hình), cùng chu kỳ chụp ảnh, cùng chế độ thích ứng và ảnh LIVE. Máy ghi thay được chọn như "Ghi ngay": còn chỗ, xét "Ưu tiên hình" rồi tới tải, không chọn lại máy vừa mất. Thường là `osv`, có thể là máy phụ khác đang trực tuyến.
+- **Hết chỗ ghi hình:** không máy nào còn chỗ cho kênh có hình thì ghi chỉ dữ liệu (bình luận, quà, người xem) và web báo "chỉ dữ liệu vì hết chỗ ghi hình". Không máy nào còn chỗ cả dữ liệu thì kênh chờ, có chỗ là ghi. `max_video` của `osv` nên chừa chỗ cho số kênh có hình `fd` hay ghi.
+- **Lịch tự ghi đang ghi** chuyển sang máy ghi thay ngay lúc đó (không đợi 5 phút như lịch đang chờ). Máy nhà vẫn là `fd`, nên lịch về `fd` sau khi phiên ghi thay kết thúc.
+- **Không ghi thay khi tắt có chủ đích:** Ctrl+C hay `systemctl stop` gửi báo cáo cuối không còn phiên nào. Phiên vừa bấm "Dừng ghi" trên web cũng không được ghi lại.
+- **`fd` quay lại mà vẫn đang ghi đúng phiên cũ** (chỉ mất đường tới `osv`, vẫn nối được TikTok): bản của `fd` đầy đủ hơn, nên máy ghi thay dừng bản của nó và lịch (nếu có) về lại `fd`. Phần chồng lên nhau được lọc trùng theo `message_id` như D20.
+- **`fd` quay lại sau khi mất điện** (không còn ghi kênh đó): máy ghi thay ghi tiếp tới hết LIVE, không cắt ngang để trả lại.
+- **Trên web:** thẻ kênh và chi tiết kênh hiện "Ghi thay FD", thanh máy hiện "fd ngoại tuyến · osv ghi thay 2 kênh", nhật ký vận hành có "Ghi thay máy mất kết nối" và "Trả lại phiên ghi". `/sessions` có thêm `takeovers`.
+- **Đã ghi:** phiên của `fd` (tới lúc mất) và phiên ghi thay trên `osv` cùng phòng LIVE nên gộp thành một LIVE có hai phần, mỗi phần mang nhãn máy đã ghi. Video của mỗi phần nằm trên máy ghi phần đó. Phần của `fd` lên `osv` đầy đủ khi `fd` chạy lại.
+- **Chưa làm:** `osv` mất thì không máy nào ghi thay `osv`, vì máy chính là nơi quyết định (D2).
+
 ## Cài đặt từng máy
 
 - Bảng "Máy ghi" có thêm cột "Ưu tiên hình" (`nodes.video_priority`, migration 007). Kênh có hình vào máy có số nhỏ hơn trước, rồi mới xét tải. Đặt `fd` = 1, `osv` = 2.
@@ -103,6 +118,7 @@ Bản launchd: `deploy/launchd/vn.devt.liverecorder.web.plist`. Bỏ `vn.devt.li
 
 ## Kiểm thử
 
-- `pnpm test`: kiểm thử đơn vị, gồm `tunnel.test.js` (ssh giả), `media-gateway.test.js`, `video-priority.test.js`.
+- `pnpm test`: kiểm thử đơn vị, gồm `tunnel.test.js` (ssh giả), `media-gateway.test.js`, `video-priority.test.js`, `takeover.test.js`.
+- `node tests/e2e/check-takeover.mjs`: `fd` mất mạng, mất điện, tắt bằng Ctrl+C, bị dừng từ web rồi mất kết nối; `osv` ghi thay hay không và trả lại khi `fd` vẫn ghi.
 - `node tests/e2e/check-sync.mjs`, thêm `SYNC_VIA=unix` hoặc `SYNC_VIA=ssh`: đồng bộ hai máy qua TCP, socket, hoặc tunnel do recorder giữ.
 - `node tests/e2e/check-remote.mjs`: `osv` chạy recorder và api, `fd` chạy recorder, Mac chạy web. Kiểm tra api, ETag, ghi trên `fd` từ Mac, theo dõi LIVE khi mất và có lại `fd`, ảnh và HLS, sửa cài đặt `fd`, mất `osv` thì chỉ xem.

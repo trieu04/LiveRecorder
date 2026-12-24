@@ -56,6 +56,7 @@ Khi chạy nhiều máy:
 
 - Ghi ngay và tạo lịch có ô "Máy ghi". "Tự chọn theo tải" chọn máy còn nhiều chỗ nhất. Mỗi lịch có ô chuyển máy. Chuyển bằng tay thì máy mới thành máy nhà của lịch.
 - Máy giữ lịch đã ghi đủ số phiên tối đa mà kênh LIVE thì lịch chuyển sang máy còn chỗ, máy đó ghi ngay. Máy giữ lịch ngoại tuyến 5 phút thì máy chính chuyển lịch đi. Máy nhà trực tuyến lại và còn chỗ thì lịch về nhà.
+- Máy phụ mất kết nối 1 phút (mất điện, mất mạng) thì máy chính ghi thay các kênh máy đó đang ghi, cùng chất lượng (có hình nếu còn chỗ ghi hình, không thì chỉ dữ liệu). Máy phụ quay lại và vẫn đang ghi phiên đó thì máy chính dừng phần ghi thay. Tắt bộ ghi bằng Ctrl+C hoặc bấm Dừng thì không ghi thay. Chi tiết ở `docs/multi-server-web.md`.
 - Vòng kiểm tra kênh đã lưu do máy chính chia đều cho các máy trực tuyến. Máy kiểm tra lỗi 3 lần liên tiếp thì được nghỉ 30 phút.
 - Trang web hiện cả phiên của máy phụ (nhật ký, thống kê, ảnh bìa). Web trên Mac xem được cả video của máy phụ, lấy thẳng từ máy đó. Xóa phiên trên máy phụ thì bản sao trên máy chính cũng bị xóa.
 - Máy chính sao lưu `state.sqlite` mỗi ngày vào `.recorder/backups/`, giữ 7 bản. `pnpm db:rebuild` trên máy chính dựng lại `events.sqlite` từ phiên của chính nó và `.recorder/archive/`.

@@ -209,7 +209,7 @@ async function runManager() {
     // Folders of this job: one more each time adaptive quality rotates.
     const parts = [dir];
     jobs.set(key, job);
-    systemEvent("recordStart", { channel: key, folder: id, quality });
+    systemEvent("recordStart", { channel: key, folder: id, quality, ...(config.takeover ? { takeover: config.takeover.from } : {}) });
     child.on("message", (message) => {
       if (message?.system?.type)
         systemEvent(message.system.type, { ...message.system.data, channel: key, folder: job.id });
@@ -381,6 +381,8 @@ async function runManager() {
     if (!stopping) {
       stopping = true;
       clearInterval(timer);
+      // Stopped on purpose: the primary must not take these recordings over.
+      client?.leave();
       client?.stop();
       syncServer?.close();
       syncServer?.closeAllConnections?.();
@@ -454,7 +456,12 @@ async function runManager() {
   // Reported to the primary every 15 seconds, and used for its own load.
   function status() {
     return {
-      jobs: [...jobs.values()].map((j) => ({ name: j.name.toLowerCase(), id: j.id, quality: j.quality, mode: j.mode })),
+      // Enough to start the same recording elsewhere if this machine goes quiet.
+      jobs: [...jobs.values()].map((j) => ({
+        name: j.name.toLowerCase(), channel: j.name, id: j.id, quality: j.quality, mode: j.mode,
+        interval: j.interval, adaptive: !!j.adaptive, previewMinutes: j.previewMinutes ?? null, started: j.started,
+        ...(j.takeover ? { takeover: j.takeover } : {}),
+      })),
       plans: [...plans].map(([key, p]) => ({ name: key, status: jobs.has(key) ? "recording" : p.status })),
       lives: Object.fromEntries(lives),
       checkErrors,
@@ -562,7 +569,13 @@ async function runManager() {
       const plan = plans.get(key);
       if (!plan || jobs.has(key)) return {};
       if (command.check?.live) lives.set(key, { live: true, checkedAt: command.check.checkedAt ?? Date.now() });
-      return record(plan.config);
+      // Taking over from a machine that went quiet: maybe data only when no
+      // video slot was free, and marked so the web shows it.
+      return record({
+        ...plan.config,
+        ...(command.quality ? { quality: command.quality } : {}),
+        ...(command.takeover ? { takeover: command.takeover } : {}),
+      });
     }
     return { error: "Lệnh không hợp lệ" };
   }
@@ -591,6 +604,8 @@ async function runManager() {
         // Recordings running on other machines, for the channel list.
         remoteJobs: [...load.values()].filter((n) => n.id !== node.id)
           .flatMap((n) => n.recording.map((name) => ({ name, node: n.id, nodeName: n.name }))),
+        // Recordings one machine took over from another that went quiet.
+        takeovers: hub ? hub.takeovers() : client?.view?.takeovers ?? [],
         supportsAdaptive: true,
         checks: checks.settings,
         jobs: [...jobs.values()].map(({ child, ...job }) => job),

@@ -46,6 +46,7 @@ Hệ thống có vài máy và một người dùng. Thiết kế ưu tiên ít 
 | D20 | Chấp nhận hai máy ghi trùng một LIVE trong lúc mất kết nối | Lọc trùng theo `message_id` đã xử lý được. Đơn giản hơn khóa phân tán |
 | D21 | Web chạy trên Mac, lấy dữ liệu từ `api.sock` của máy chính. Server chỉ chạy recorder và api. Tunnel do recorder và web tự giữ, chuyển tiếp Unix socket | Dữ liệu tập trung trên `osv`, không mở cổng, không trùng cổng. Xem `docs/multi-server-web.md` |
 | D22 | `nodes.video_priority`: kênh có hình vào máy có số nhỏ hơn trước | `fd` có ổ HDD, nên ghi video ở đó trước `osv` |
+| D23 | Máy phụ im lặng 60 giây khi đang ghi thì máy chính cho máy khác ghi thay, cùng chất lượng và chu kỳ ảnh. Máy cũ quay lại vẫn ghi phiên đó thì máy ghi thay dừng | Mất điện hay rớt mạng không làm mất phần còn lại của LIVE. Xem `docs/multi-server-web.md` mục "Ghi thay" |
 
 ## Mô hình
 
@@ -468,7 +469,7 @@ Máy phụ chỉ mất kết nối mà vẫn chạy sẽ tiếp tục chạy l�
 
 | Việc | Máy phụ | Máy chính |
 |---|---|---|
-| Ghi, lịch đã có, tự ghi | Chạy theo bản cục bộ, trong giới hạn `max_jobs` | Đánh dấu máy phụ ngoại tuyến sau 45 giây không có `/sync/status`. Sau 5 phút, chuyển lịch của máy đó đi |
+| Ghi, lịch đã có, tự ghi | Chạy theo bản cục bộ, trong giới hạn `max_jobs` | Đánh dấu máy phụ ngoại tuyến sau 45 giây không có `/sync/status`. Sau 60 giây, ghi thay các kênh máy đó đang ghi (D23). Sau 5 phút, chuyển các lịch còn lại của máy đó đi |
 | Vòng kiểm tra kênh đã lưu | Chỉ khi người dùng bấm | Chia cho các máy còn trực tuyến |
 | Sửa kênh, nhãn, ghi chú, cấu hình, lịch, xóa phiên | Áp cục bộ, xếp vào `outbox`. Lịch mới gán cho chính máy này | — |
 | Thống kê, tìm kiếm | Trên `events.sqlite` cục bộ | Thiếu phần chưa gửi lên, hiện mốc dữ liệu mới nhất của từng máy |

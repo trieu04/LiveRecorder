@@ -45,6 +45,11 @@ export class Hub {
     this.reports = new Map();
     this.commands = new Map();
     this.offlineSince = new Map();
+    // Takeover bookkeeping, see takeover(). Rebuilt from reports after a restart.
+    this.taken = new Map();
+    this.waiting = new Map();
+    this.stopped = new Map();
+    this.returned = new Set();
   }
 
   report(id) {
@@ -58,6 +63,10 @@ export class Hub {
   setReport(id, body) {
     this.reports.set(id, { ...body, at: Date.now() });
     this.offlineSince.delete(id);
+    // Back: recordings it had before the outage may be taken over again if it
+    // goes quiet another time; a recording still waiting for room is dropped.
+    for (const key of this.taken.keys()) if (key.startsWith(id + "/")) this.taken.delete(key);
+    for (const key of this.waiting.keys()) if (key.startsWith(id + "/")) this.waiting.delete(key);
   }
 
   members() {
@@ -132,6 +141,9 @@ export class Hub {
   }
 
   send(id, command) {
+    // A recording stopped by hand stays stopped, even when its machine goes
+    // quiet before it reports the stop.
+    if (command.type === "stop" && command.name) this.stopped.set(id + "/" + command.name, Date.now());
     if (id === this.self.id) return this.local.command(command);
     const queue = this.commands.get(id) ?? [];
     queue.push({ id: randomUUID(), ...command, expires: Date.now() + timing.command });
@@ -180,6 +192,7 @@ export class Hub {
   // Runs every few seconds on the primary: move plans off machines offline for
   // too long, and back to their home once it is online with room.
   rebalance() {
+    this.takeover();
     const now = Date.now();
     const members = this.members();
     const load = new Map(this.load().map((n) => [n.id, n]));
@@ -206,6 +219,115 @@ export class Hub {
       if (home?.online && fits(home, plan.quality) && !owner.recording.includes(plan.name))
         this.transfer(plan.name, plan.owner, plan.home, "home");
     }
+  }
+
+  // A machine that went quiet (power cut, network down) while recording: after
+  // timing.takeover without a status, each of its recordings starts on another
+  // machine with the same settings, video and pictures included. A recording
+  // of an auto plan moves the plan along, so the new machine owns it. Without
+  // a video slot anywhere, the channel is recorded as data only.
+  takeover() {
+    const now = Date.now();
+    const busy = this.recordingAnywhere();
+    for (const n of this.members()) {
+      if (n.id === this.self.id) continue;
+      const report = this.reports.get(n.id);
+      if (!report || now - report.at < timing.takeover) continue;
+      for (const job of report.jobs ?? []) {
+        const name = String(job.name ?? "").toLowerCase();
+        const key = n.id + "/" + name + "/" + (job.started ?? job.id);
+        if (!name || this.taken.has(key)) continue;
+        // Stopped by hand after its last report, or already recorded elsewhere.
+        if ((this.stopped.get(n.id + "/" + name) ?? -Infinity) >= report.at || busy.has(name)) {
+          this.taken.set(key, null);
+          this.waiting.delete(key);
+          continue;
+        }
+        const to = this.takeOver(n, name, job, now);
+        if (to) {
+          this.taken.set(key, to);
+          this.waiting.delete(key);
+          busy.add(name);
+        } else if (!this.waiting.has(key)) {
+          this.waiting.set(key, { name, from: n.id, fromName: n.name, at: now, quality: job.quality });
+          systemEvent("noCapacity", { channel: name, from: n.id, takeover: true });
+        }
+      }
+    }
+    this.giveBack();
+  }
+
+  takeOver(from, name, job, now) {
+    let quality = job.quality ?? "none";
+    let to = this.choose({ quality }, { exclude: [from.id] });
+    // Data and comments are better than nothing.
+    if (!to && isVideo(quality) && (to = this.choose({ quality: "none" }, { exclude: [from.id] }))) quality = "none";
+    if (!to) return null;
+    const takeover = {
+      from: from.id, fromName: from.name, at: now, started: job.started ?? null,
+      ...(quality !== job.quality ? { quality: job.quality } : {}),
+    };
+    const plan = listPlans(this.db).find((p) => p.name === name && p.owner === from.id);
+    if (plan) {
+      this.transfer(name, from.id, to, "takeover");
+      this.send(to, { type: "recordPlan", name, check: { live: true, checkedAt: now }, takeover, quality });
+    } else {
+      this.send(to, {
+        type: "start",
+        config: {
+          name: job.channel ?? name, mode: "now", quality, takeover,
+          interval: job.interval ?? 30, adaptive: !!job.adaptive && quality === job.quality,
+          ...(job.previewMinutes != null ? { previewMinutes: job.previewMinutes } : {}),
+        },
+      });
+    }
+    systemEvent("takeover", { channel: name, from: from.id, to, quality, wanted: job.quality });
+    console.log(`${from.name} mất kết nối, ghi thay @${name} trên ${this.members().find((n) => n.id === to)?.name ?? to}`);
+    return to;
+  }
+
+  // The first machine is back and still records the same session (only its
+  // link was down): its recording is complete, so the stand-in stops and the
+  // plan, if any, goes back. Back after a power cut, it records nothing, and
+  // the stand-in carries on until the LIVE ends.
+  giveBack() {
+    for (const n of this.members()) {
+      if (!this.online(n.id)) continue;
+      for (const job of this.report(n.id)?.jobs ?? []) {
+        const t = job.takeover;
+        const key = n.id + "/" + job.id;
+        if (!t?.from || t.started == null || this.returned.has(key) || !this.online(t.from)) continue;
+        const original = (this.report(t.from)?.jobs ?? []).find((j) => j.name === job.name && j.started === t.started);
+        if (!original) continue;
+        this.returned.add(key);
+        const plan = listPlans(this.db).find((p) => p.name === job.name);
+        if (plan?.owner === n.id) this.transfer(job.name, n.id, t.from, "back");
+        this.send(n.id, { type: "stop", name: job.name });
+        systemEvent("takeoverEnd", { channel: job.name, from: n.id, to: t.from, reason: "stillRecording" });
+      }
+    }
+  }
+
+  // For the web: which machine records in place of which, and what still waits for room.
+  takeovers() {
+    const names = new Map(this.members().map((n) => [n.id, n.name]));
+    const list = [];
+    for (const n of this.load()) {
+      if (!n.online) continue;
+      for (const job of this.report(n.id)?.jobs ?? []) {
+        const t = job.takeover;
+        if (!t?.from) continue;
+        list.push({
+          name: job.name, id: job.id, node: n.id, nodeName: n.name, from: t.from,
+          fromName: names.get(t.from) ?? t.fromName ?? null, at: t.at, quality: job.quality,
+          wanted: t.quality ?? job.quality, back: this.online(t.from),
+        });
+      }
+    }
+    for (const w of this.waiting.values())
+      list.push({ name: w.name, node: null, nodeName: null, from: w.from, fromName: names.get(w.from) ?? w.fromName,
+        at: w.at, quality: null, wanted: w.quality, waiting: true });
+    return list;
   }
 
   // Saved channels are split evenly over online machines that are not being
@@ -326,9 +448,11 @@ export function startSyncServer({ db, hub, ingester, port, host = "127.0.0.1", s
           local: body.local && typeof body.local === "object" ? body.local : null,
           tunnels: Array.isArray(body.tunnels) ? body.tunnels.slice(0, 8) : [],
           mediaSocket: typeof body.mediaSocket === "string" && /^\/[^\s:]+\.sock$/.test(body.mediaSocket) ? body.mediaSocket : null,
+          // Stopped on purpose: its recordings end with it, nothing to take over.
+          leaving: !!body.leaving,
         });
         db.run("UPDATE nodes SET last_seen = ? WHERE id = ?", Date.now(), peer.id);
-        return send(200, { lives: hub.lives(), nodes: hub.load(), now: Date.now() });
+        return send(200, { lives: hub.lives(), nodes: hub.load(), takeovers: hub.takeovers(), now: Date.now() });
       }
       if (path === "/sync/handoff" && req.method === "POST") {
         const { name, check } = await readJson(req);
